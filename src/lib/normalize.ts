@@ -1,0 +1,92 @@
+/**
+ * Normalize a tank name for resilient cross-matching between Wargaming API
+ * and news article HTML (handles diacritics like Škoda, Bat.-Châtillon,
+ * dashes, and irregular whitespace).
+ */
+export function normalizeTankName(name: string): string {
+  return name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[–—−]/g, "-")
+    .replace(/['’`]/g, "")
+    .replace(/[^a-zA-Z0-9\s.-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+export function normalizeHttpsUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  return url.replace(/^http:\/\//i, "https://");
+}
+
+export const TIER_ROMAN: Record<number, string> = {
+  1: "I",
+  2: "II",
+  3: "III",
+  4: "IV",
+  5: "V",
+  6: "VI",
+  7: "VII",
+  8: "VIII",
+  9: "IX",
+  10: "X",
+};
+
+export const NATION_LABELS: Record<string, string> = {
+  ussr: "USSR",
+  germany: "Germany",
+  usa: "USA",
+  france: "France",
+  uk: "UK",
+  china: "China",
+  japan: "Japan",
+  czech: "Czechoslovakia",
+  sweden: "Sweden",
+  poland: "Poland",
+  italy: "Italy",
+};
+
+export const TYPE_LABELS: Record<string, string> = {
+  heavyTank: "Heavy",
+  mediumTank: "Medium",
+  lightTank: "Light",
+  "AT-SPG": "Tank Destroyer",
+  SPG: "SPG",
+};
+
+export const CHANNEL_LABELS: Record<string, string> = {
+  premium_shop: "Premium Shop",
+  ingame_gold: "In-Game Gold",
+  auction: "Auction",
+  trade_in: "Trade-In",
+  event: "Special Event",
+  other: "Other",
+};
+
+export function formatNation(nation: string): string {
+  return NATION_LABELS[nation] ?? nation.toUpperCase();
+}
+
+export function formatTankType(type: string): string {
+  return TYPE_LABELS[type] ?? type;
+}
+
+export function formatChannel(channel: string): string {
+  return CHANNEL_LABELS[channel] ?? channel;
+}
+
+export function formatRelativeDays(date: Date | string | null | undefined): string {
+  if (!date) return "Never recorded";
+  const d = typeof date === "string" ? new Date(date) : date;
+  const diffMs = Date.now() - d.getTime();
+  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+  if (diffDays < 0) return `In ${Math.abs(diffDays)}d`;
+  if (diffDays === 0) return "Today";
+  if (diffDays === 1) return "1 day ago";
+  if (diffDays < 30) return `${diffDays} days ago`;
+  const months = Math.floor(diffDays / 30);
+  if (months < 12) return `${months} mo ago`;
+  const years = (diffDays / 365).toFixed(1).replace(/\.0$/, "");
+  return `${years} yr ago`;
+}

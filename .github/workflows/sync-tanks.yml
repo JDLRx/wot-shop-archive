@@ -1,0 +1,29 @@
+name: Sync Master Tank List
+
+on:
+  schedule:
+    # Weekly on Monday at 04:00 UTC
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+jobs:
+  sync-tanks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sync tanks from Wargaming EU Encyclopedia API
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          WG_APPLICATION_ID: ${{ secrets.WG_APPLICATION_ID }}
+        run: npm run sync:tanks

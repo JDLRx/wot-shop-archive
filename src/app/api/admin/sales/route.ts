@@ -1,0 +1,125 @@
+import crypto from "crypto";
+import { eq } from "drizzle-orm";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { getDb, isDatabaseConfigured, sales, tanks } from "@/db";
+import { dispatchSaleNotifications } from "@/lib/notifications";
+
+const ManualSaleSchema = z.object({
+  tankId: z.coerce.number().int().positive(),
+  channel: z.enum([
+    "premium_shop",
+    "ingame_gold",
+    "auction",
+    "trade_in",
+    "event",
+    "other",
+  ]),
+  priceAmount: z.coerce.number().positive().nullable().optional(),
+  currency: z.enum(["EUR", "GOLD", "BONDS"]).nullable().optional(),
+  priceLabel: z.string().trim().max(120).nullable().optional(),
+  startsAt: z.string().min(1),
+  endsAt: z.string().nullable().optional(),
+  sourceUrl: z.string().trim().url().nullable().optional().or(z.literal("")),
+  sourceTitle: z.string().trim().max(160).nullable().optional(),
+  notes: z.string().trim().max(300).nullable().optional(),
+  notifySubscribers: z.boolean().default(true),
+});
+
+function verifyAdminSecret(request: Request): boolean {
+  const configured = process.env.ADMIN_SECRET?.trim();
+  if (!configured) return false;
+
+  const authHeader = request.headers.get("authorization") ?? "";
+  const provided =
+    request.headers.get("x-admin-secret")?.trim() ||
+    (authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "");
+
+  if (!provided || provided.length !== configured.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(configured));
+}
+
+export async function POST(request: Request) {
+  if (!verifyAdminSecret(request)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  if (!isDatabaseConfigured()) {
+    return NextResponse.json(
+      { error: "Database is not configured." },
+      { status: 503 }
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+
+  const parsed = ManualSaleSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? "Invalid sale payload" },
+      { status: 400 }
+    );
+  }
+
+  const data = parsed.data;
+  const startsAt = new Date(data.startsAt);
+  const endsAt = data.endsAt ? new Date(data.endsAt) : null;
+
+  if (Number.isNaN(startsAt.getTime())) {
+    return NextResponse.json({ error: "Invalid startsAt date" }, { status: 400 });
+  }
+  if (endsAt && Number.isNaN(endsAt.getTime())) {
+    return NextResponse.json({ error: "Invalid endsAt date" }, { status: 400 });
+  }
+
+  const db = getDb();
+  const [tank] = await db
+    .select()
+    .from(tanks)
+    .where(eq(tanks.tankId, data.tankId))
+    .limit(1);
+
+  if (!tank) {
+    return NextResponse.json({ error: "Tank not found" }, { status: 404 });
+  }
+
+  const computedPriceLabel =
+    data.priceLabel ||
+    (data.priceAmount && data.currency
+      ? data.currency === "EUR"
+        ? `€${data.priceAmount.toFixed(2)}`
+        : `${data.priceAmount.toLocaleString("en-US")} ${data.currency}`
+      : null);
+
+  const [created] = await db
+    .insert(sales)
+    .values({
+      tankId: data.tankId,
+      channel: data.channel,
+      priceAmount: data.priceAmount != null ? String(data.priceAmount) : null,
+      currency: data.currency ?? null,
+      priceLabel: computedPriceLabel,
+      startsAt,
+      endsAt,
+      sourceType: "manual_admin",
+      sourceTitle: data.sourceTitle || `Manual offer (${tank.name})`,
+      sourceUrl: data.sourceUrl || null,
+      notes: data.notes || null,
+    })
+    .returning();
+
+  let notifications = null;
+  if (data.notifySubscribers && created) {
+    notifications = await dispatchSaleNotifications(created.id);
+  }
+
+  return NextResponse.json({
+    sale: created,
+    notifications,
+  });
+}

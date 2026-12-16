@@ -1,0 +1,249 @@
+import { GoogleGenAI, Type } from "@google/genai";
+import { z } from "zod";
+import type {
+  CandidateTankMatch,
+  ParsedOfferArticle,
+} from "@/lib/rss-parser";
+
+const OfferChannelSchema = z.enum([
+  "premium_shop",
+  "ingame_gold",
+  "auction",
+  "trade_in",
+  "event",
+  "other",
+]);
+
+const ConfirmedOfferSchema = z.object({
+  tankId: z.number().int().positive(),
+  channel: OfferChannelSchema,
+  priceAmount: z.number().positive().nullable().optional(),
+  currency: z.enum(["EUR", "GOLD", "BONDS"]).nullable().optional(),
+  priceLabel: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((s) => (s ? s.trim().slice(0, 120) : s)),
+  notes: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((s) => (s ? s.trim().slice(0, 240) : s)),
+});
+
+const AiResponseSchema = z.object({
+  isTankSale: z.boolean(),
+  summary: z.string().transform((s) => s.trim().slice(0, 300)),
+  offers: z.array(ConfirmedOfferSchema),
+});
+
+export type ConfirmedOffer = z.infer<typeof ConfirmedOfferSchema>;
+
+export interface VerificationResult {
+  isTankSale: boolean;
+  summary: string;
+  offers: ConfirmedOffer[];
+  extractor: "gemini" | "heuristic";
+}
+
+/**
+ * Option 2: Use Gemini with strict JSON structured output to confirm which
+ * candidate tanks are ACTUALLY being sold (filtering out 2D/3D styles,
+ * rentals, boosters, missions, and incidental comparison mentions).
+ * Falls back cleanly to deterministic heuristics if GEMINI_API_KEY is absent
+ * or the API call fails.
+ */
+export async function verifyOffersWithAi(
+  article: ParsedOfferArticle,
+  candidates: CandidateTankMatch[]
+): Promise<VerificationResult> {
+  if (candidates.length === 0) {
+    return {
+      isTankSale: false,
+      summary: "No candidate premium/special tanks found in article.",
+      offers: [],
+      extractor: "heuristic",
+    };
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return heuristicVerifyOffers(article, candidates);
+  }
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+
+    const candidateSummary = candidates.slice(0, 40).map((c) => ({
+      tankId: c.tankId,
+      name: c.name,
+      tier: c.tier,
+      nation: c.nation,
+      isPremium: c.isPremium,
+      basePriceGold: c.priceGold,
+      matchedIn: c.matchedIn,
+    }));
+
+    const prompt = [
+      "You are a strict World of Tanks EU tank-sale extractor.",
+      "Analyze the official WoT EU news article below and determine which tanks from the CANDIDATE LIST are ACTUALLY being sold or offered for purchase right now (Premium Shop, In-Game Gold, Auction, Trade-In, or Assembly/Special Event).",
+      "",
+      "CRITICAL RULES:",
+      "1. ONLY include tanks that the player can actually BUY/OBTAIN as a vehicle in this offer.",
+      "2. EXCLUDE tanks that are only mentioned for a 2D/3D style, camo, decal, rental, Twitch drop, balance patch, comparison, or non-tank bundle (boosters, credits, gold-only packs, merch).",
+      "3. ONLY use tankId values that appear verbatim in the CANDIDATE LIST.",
+      "4. If the article states a specific EUR, Gold, or Bonds price for a tank, extract priceAmount + currency + priceLabel. If no exact price is stated, leave priceAmount and currency as null (do not guess EUR prices).",
+      "5. Choose the best channel: premium_shop, ingame_gold, auction, trade_in, event, or other.",
+      "",
+      `ARTICLE TITLE: ${article.title}`,
+      `META DESCRIPTION: ${article.ogDescription}`,
+      `URL: ${article.url}`,
+      `SECTION HEADINGS: ${article.sectionHeadings.slice(0, 20).join(" | ")}`,
+      `CANDIDATE LIST (JSON): ${JSON.stringify(candidateSummary)}`,
+      "",
+      "ARTICLE TEXT:",
+      article.cleanBodyText.slice(0, 7500),
+    ].join("\n");
+
+    const response = await ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        temperature: 0,
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            isTankSale: { type: Type.BOOLEAN },
+            summary: { type: Type.STRING },
+            offers: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  tankId: { type: Type.INTEGER },
+                  channel: {
+                    type: Type.STRING,
+                    enum: [
+                      "premium_shop",
+                      "ingame_gold",
+                      "auction",
+                      "trade_in",
+                      "event",
+                      "other",
+                    ],
+                  },
+                  priceAmount: { type: Type.NUMBER, nullable: true },
+                  currency: {
+                    type: Type.STRING,
+                    enum: ["EUR", "GOLD", "BONDS"],
+                    nullable: true,
+                  },
+                  priceLabel: { type: Type.STRING, nullable: true },
+                  notes: { type: Type.STRING, nullable: true },
+                },
+                required: ["tankId", "channel"],
+              },
+            },
+          },
+          required: ["isTankSale", "summary", "offers"],
+        },
+      },
+    });
+
+    const rawText = response.text;
+    if (!rawText) {
+      throw new Error("Empty response from Gemini");
+    }
+
+    const parsed = AiResponseSchema.parse(JSON.parse(rawText));
+
+    // Strictly validate every returned tankId against the known candidate set
+    const validIds = new Set(candidates.map((c) => c.tankId));
+    const uniqueOffers = new Map<number, ConfirmedOffer>();
+    for (const offer of parsed.offers) {
+      if (!validIds.has(offer.tankId)) continue;
+      if (!uniqueOffers.has(offer.tankId)) {
+        uniqueOffers.set(offer.tankId, offer);
+      }
+    }
+
+    const validatedOffers = Array.from(uniqueOffers.values());
+    return {
+      isTankSale: parsed.isTankSale && validatedOffers.length > 0,
+      summary: parsed.summary,
+      offers: validatedOffers,
+      extractor: "gemini",
+    };
+  } catch (err) {
+    console.warn(
+      "Gemini verification failed, falling back to deterministic heuristic:",
+      err instanceof Error ? err.message : err
+    );
+    return heuristicVerifyOffers(article, candidates);
+  }
+}
+
+/**
+ * Deterministic fallback when GEMINI_API_KEY is unset or temporarily unavailable.
+ * Keeps only high-confidence candidates that appear in og:description or main headings,
+ * and rejects style-only / non-tank articles.
+ */
+export function heuristicVerifyOffers(
+  article: ParsedOfferArticle,
+  candidates: CandidateTankMatch[]
+): VerificationResult {
+  const headlineAndDesc = `${article.title} ${article.ogDescription}`.toLowerCase();
+
+  // Reject articles clearly focused only on 2D/3D styles, boosters, gold packs, or merch
+  const looksLikeNonTankOnly =
+    /\b(3d style|2d style|styles only|personal reserves|gold pack|credit pack|merch|apparel|battle pass)\b/i.test(
+      headlineAndDesc
+    ) && !/\b(premiums?|tanks?|vehicles?|pick a tank)\b/i.test(headlineAndDesc);
+
+  if (looksLikeNonTankOnly) {
+    return {
+      isTankSale: false,
+      summary: "Heuristic skipped non-tank offer article.",
+      offers: [],
+      extractor: "heuristic",
+    };
+  }
+
+  // High-confidence candidates: appeared in og:description or section heading
+  const strongMatches = candidates.filter(
+    (c) =>
+      c.matchedIn.includes("og_description") ||
+      (c.matchedIn.includes("heading") && c.matchedIn.includes("gold_span"))
+  );
+
+  const selected =
+    strongMatches.length > 0
+      ? strongMatches
+      : candidates.filter((c) => c.matchedIn.includes("heading")).slice(0, 6);
+
+  const offers: ConfirmedOffer[] = selected.map((c) => ({
+    tankId: c.tankId,
+    channel: article.channelHint,
+    priceAmount:
+      article.channelHint === "ingame_gold" && c.priceGold ? c.priceGold : null,
+    currency:
+      article.channelHint === "ingame_gold" && c.priceGold ? "GOLD" : null,
+    priceLabel:
+      article.channelHint === "ingame_gold" && c.priceGold
+        ? `~${c.priceGold.toLocaleString("en-US")} Gold (base)`
+        : null,
+    notes: "Detected via deterministic parser fallback",
+  }));
+
+  return {
+    isTankSale: offers.length > 0,
+    summary:
+      offers.length > 0
+        ? `Heuristic matched ${offers.length} featured tank(s).`
+        : "No high-confidence tank offers detected.",
+    offers,
+    extractor: "heuristic",
+  };
+}

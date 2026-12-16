@@ -1,0 +1,221 @@
+import "dotenv/config";
+import { config as loadEnv } from "dotenv";
+import { inArray } from "drizzle-orm";
+import { getDb, processedArticles, sales, tanks } from "../src/db";
+import { verifyOffersWithAi } from "../src/lib/ai-verifier";
+import { dispatchSaleNotifications } from "../src/lib/notifications";
+import {
+  fetchArticleHtml,
+  fetchWotEuRss,
+  isCandidateOfferArticle,
+  matchCandidateTanks,
+  parseOfferArticleHtml,
+} from "../src/lib/rss-parser";
+
+loadEnv({ path: ".env.local", override: false });
+
+async function main() {
+  const dryRun = process.argv.includes("--dry-run");
+  const forceAll = process.argv.includes("--force");
+
+  console.log("Fetching WoT EU News RSS feed...");
+  const rssItems = await fetchWotEuRss();
+  console.log(`Found ${rssItems.length} RSS articles.`);
+
+  const db = dryRun && !process.env.DATABASE_URL ? null : getDb();
+
+  // Load already-processed URLs so each article is only checked once
+  const processedSet = new Set<string>();
+  if (db && !forceAll && rssItems.length > 0) {
+    const urls = rssItems.map((i) => i.link);
+    const existing = await db
+      .select({ url: processedArticles.url })
+      .from(processedArticles)
+      .where(inArray(processedArticles.url, urls));
+    for (const row of existing) {
+      processedSet.add(row.url);
+    }
+  }
+
+  const unprocessed = rssItems.filter((item) => !processedSet.has(item.link));
+  console.log(`${unprocessed.length} unprocessed article(s) to evaluate.`);
+
+  if (unprocessed.length === 0) {
+    console.log("Nothing new to process. Done.");
+    return;
+  }
+
+  if (!db) {
+    console.log(
+      "--dry-run without DATABASE_URL: showing candidate offer articles only."
+    );
+    for (const item of unprocessed) {
+      const candidate = isCandidateOfferArticle(item);
+      console.log(`  [${candidate ? "CHECK" : "SKIP "}] ${item.title} (${item.link})`);
+    }
+    return;
+  }
+
+  const masterTanks = await db.select().from(tanks);
+  if (masterTanks.length === 0) {
+    console.error(
+      "The tanks table is empty! Run `npm run sync:tanks` first to populate the master tank catalog."
+    );
+    process.exit(1);
+  }
+
+  const tankById = new Map(masterTanks.map((t) => [t.tankId, t]));
+  let totalNewSales = 0;
+
+  for (const item of unprocessed) {
+    if (!isCandidateOfferArticle(item)) {
+      console.log(`[SKIP] Non-offer article: ${item.title}`);
+      if (!dryRun) {
+        await db
+          .insert(processedArticles)
+          .values({
+            url: item.link,
+            title: item.title,
+            publishedAt: item.pubDate,
+            status: "no_tank_sale",
+            matchedTankCount: 0,
+            extractor: "skipped",
+            rawSummary: "Filtered out by RSS offer keywords.",
+          })
+          .onConflictDoNothing();
+      }
+      continue;
+    }
+
+    console.log(`[SCAN] ${item.title} -> ${item.link}`);
+    try {
+      const html = await fetchArticleHtml(item.link);
+      const parsed = parseOfferArticleHtml(html, item.link);
+      const candidates = matchCandidateTanks(parsed, masterTanks);
+      const verification = await verifyOffersWithAi(parsed, candidates);
+
+      console.log(
+        `  -> extractor=${verification.extractor}, isTankSale=${verification.isTankSale}, offers=${verification.offers.length}`
+      );
+      console.log(`  -> summary: ${verification.summary}`);
+
+      if (dryRun) {
+        for (const o of verification.offers) {
+          const tank = tankById.get(o.tankId);
+          console.log(
+            `     * [DRY-RUN] ${tank?.name ?? o.tankId} (${o.channel}) ${o.priceLabel ?? ""}`
+          );
+        }
+        continue;
+      }
+
+      const startsAt = parsed.startsAt ?? item.pubDate ?? new Date();
+      const endsAt = parsed.endsAt;
+      const insertedSaleIds: number[] = [];
+
+      if (verification.isTankSale) {
+        for (const offer of verification.offers) {
+          const tank = tankById.get(offer.tankId);
+          if (!tank) continue;
+
+          const priceLabel =
+            offer.priceLabel ||
+            (offer.priceAmount && offer.currency
+              ? `${offer.priceAmount} ${offer.currency}`
+              : offer.channel === "ingame_gold" && tank.priceGold
+                ? `~${tank.priceGold.toLocaleString("en-US")} Gold (base)`
+                : null);
+
+          const inserted = await db
+            .insert(sales)
+            .values({
+              tankId: offer.tankId,
+              channel: offer.channel,
+              priceAmount:
+                offer.priceAmount != null ? String(offer.priceAmount) : null,
+              currency: offer.currency ?? null,
+              priceLabel,
+              startsAt,
+              endsAt,
+              sourceType: "rss_auto",
+              sourceTitle: item.title,
+              sourceUrl: item.link,
+              notes: offer.notes ?? null,
+            })
+            .onConflictDoNothing({
+              target: [sales.tankId, sales.sourceUrl],
+            })
+            .returning({ id: sales.id });
+
+          if (inserted.length > 0) {
+            insertedSaleIds.push(inserted[0].id);
+            totalNewSales++;
+            console.log(`     + Recorded sale #${inserted[0].id} for ${tank.name}`);
+          }
+        }
+      }
+
+      await db
+        .insert(processedArticles)
+        .values({
+          url: item.link,
+          title: item.title,
+          publishedAt: item.pubDate,
+          status:
+            verification.isTankSale && verification.offers.length > 0
+              ? "sale_detected"
+              : "no_tank_sale",
+          matchedTankCount: verification.offers.length,
+          extractor: verification.extractor,
+          rawSummary: verification.summary,
+        })
+        .onConflictDoUpdate({
+          target: processedArticles.url,
+          set: {
+            status:
+              verification.isTankSale && verification.offers.length > 0
+                ? "sale_detected"
+                : "no_tank_sale",
+            matchedTankCount: verification.offers.length,
+            extractor: verification.extractor,
+            rawSummary: verification.summary,
+            processedAt: new Date(),
+          },
+        });
+
+      // Dispatch email alerts for newly recorded sales
+      for (const saleId of insertedSaleIds) {
+        const result = await dispatchSaleNotifications(saleId);
+        console.log(
+          `     @ Alerts for ${result.tankName}: sent=${result.sent}, skipped=${result.skippedAlreadySent}, errors=${result.errors}`
+        );
+      }
+    } catch (err) {
+      console.error(
+        `  ! Error processing ${item.link}:`,
+        err instanceof Error ? err.message : err
+      );
+      if (!dryRun) {
+        await db
+          .insert(processedArticles)
+          .values({
+            url: item.link,
+            title: item.title,
+            publishedAt: item.pubDate,
+            status: "error",
+            matchedTankCount: 0,
+            extractor: "skipped",
+            rawSummary: err instanceof Error ? err.message.slice(0, 280) : "Unknown error",
+          })
+          .onConflictDoNothing();
+      }
+    }
+  }
+
+  console.log(`Finished checking offers. Recorded ${totalNewSales} new sale(s).`);
+}
+
+main().catch((err) => {
+  console.error("Offer checker failed:", err);
+  process.exit(1);
+});
