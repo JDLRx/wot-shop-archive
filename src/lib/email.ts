@@ -1,5 +1,6 @@
 import nodemailer from "nodemailer";
 import { formatChannel, TIER_ROMAN } from "@/lib/normalize";
+import { sanitizeHttpUrl } from "@/lib/security";
 
 export interface EmailMessage {
   to: string;
@@ -129,7 +130,7 @@ export async function sendSaleAlertEmail(params: {
   const channelLabel = formatChannel(params.channel);
   const startStr = params.startsAt.toUTCString();
   const endStr = params.endsAt ? params.endsAt.toUTCString() : "Check official offer";
-  const offerLink = params.sourceUrl || baseUrl;
+  const offerLink = sanitizeHttpUrl(params.sourceUrl) || baseUrl;
 
   await sendEmail({
     to: params.to,

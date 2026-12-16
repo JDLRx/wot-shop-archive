@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Crosshair, ShieldAlert } from "lucide-react";
+import { Crosshair } from "lucide-react";
 import { Analytics } from "@vercel/analytics/next";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -46,12 +46,6 @@ export default function RootLayout({
               <nav className="flex items-center gap-2">
                 <Button variant="ghost" size="sm" asChild>
                   <Link href="/">Catalog</Link>
-                </Button>
-                <Button variant="outline" size="sm" asChild>
-                  <Link href="/admin">
-                    <ShieldAlert className="h-3.5 w-3.5" />
-                    Admin
-                  </Link>
                 </Button>
                 <ThemeToggle />
               </nav>

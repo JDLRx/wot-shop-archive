@@ -1,27 +1,42 @@
 import crypto from "crypto";
-import { and, eq } from "drizzle-orm";
-import { cookies } from "next/headers";
+import { and, count, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getDb, isDatabaseConfigured, subscriptions, tanks } from "@/db";
-import {
-  getSubscribedCookieOptions,
-  parseSubscribedCookie,
-  serializeSubscribedCookie,
-  SUBSCRIBED_COOKIE_NAME,
-} from "@/lib/cookies";
 import { isEmailConfigured, sendVerificationEmail } from "@/lib/email";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { getClientIp, hashIdentifier } from "@/lib/security";
 
 const SubscribeSchema = z.object({
   email: z.string().trim().email("Please enter a valid email address").max(254),
   tankId: z.coerce.number().int().positive(),
 });
 
+const RESEND_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes
+const MAX_PENDING_PER_EMAIL = 15;
+
 export async function POST(request: Request) {
   if (!isDatabaseConfigured()) {
     return NextResponse.json(
       { error: "Database is not configured yet." },
       { status: 503 }
+    );
+  }
+
+  // Per-IP rate limit (15 subscription attempts per hour)
+  const ipKey = hashIdentifier("sub:ip", getClientIp(request));
+  const ipLimit = await checkRateLimit({
+    key: ipKey,
+    maxRequests: 15,
+    windowSeconds: 3600,
+  });
+  if (!ipLimit.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please try again later." },
+      {
+        status: 429,
+        headers: { "Retry-After": String(ipLimit.retryAfterSeconds) },
+      }
     );
   }
 
@@ -44,6 +59,23 @@ export async function POST(request: Request) {
   const { tankId } = parsed.data;
   const db = getDb();
 
+  // Per-email rate limit (10 attempts per hour) to prevent inbox bombing
+  const emailKey = hashIdentifier("sub:email", email);
+  const emailLimit = await checkRateLimit({
+    key: emailKey,
+    maxRequests: 10,
+    windowSeconds: 3600,
+  });
+  if (!emailLimit.allowed) {
+    return NextResponse.json(
+      { error: "Too many confirmation emails sent to this address. Please wait a bit." },
+      {
+        status: 429,
+        headers: { "Retry-After": String(emailLimit.retryAfterSeconds) },
+      }
+    );
+  }
+
   const [tank] = await db
     .select()
     .from(tanks)
@@ -62,33 +94,53 @@ export async function POST(request: Request) {
     )
     .limit(1);
 
-  if (existing?.verified) {
-    const cookieStore = await cookies();
-    const existingIds = parseSubscribedCookie(
-      cookieStore.get(SUBSCRIBED_COOKIE_NAME)?.value
-    );
-    const merged = new Set([...existingIds, tankId]);
+  // Uniform response to prevent email subscription enumeration
+  const uniformResponse = NextResponse.json({
+    status: "verification_sent",
+    tankId,
+    message: `If you aren't already subscribed, we've sent a confirmation link to your inbox for ${tank.name}.`,
+  });
 
-    const response = NextResponse.json({
-      status: "already_subscribed",
-      tankId,
-      message: `You are already subscribed to alerts for ${tank.name}.`,
-    });
-    response.cookies.set({
-      ...getSubscribedCookieOptions(),
-      value: serializeSubscribedCookie(merged),
-    });
-    return response;
+  if (existing?.verified) {
+    return uniformResponse;
+  }
+
+  // Enforce 10-minute resend cooldown for an already-pending (email, tankId)
+  if (
+    existing?.lastVerificationSentAt &&
+    Date.now() - existing.lastVerificationSentAt.getTime() < RESEND_COOLDOWN_MS
+  ) {
+    return uniformResponse;
+  }
+
+  // Cap total unverified pending subscriptions per email
+  if (!existing) {
+    const [pendingRow] = await db
+      .select({ total: count() })
+      .from(subscriptions)
+      .where(
+        and(eq(subscriptions.email, email), eq(subscriptions.verified, false))
+      );
+    if (Number(pendingRow?.total ?? 0) >= MAX_PENDING_PER_EMAIL) {
+      return NextResponse.json(
+        {
+          error:
+            "Too many unconfirmed alerts for this email. Please confirm an existing email first.",
+        },
+        { status: 429 }
+      );
+    }
   }
 
   const verifyToken = crypto.randomBytes(24).toString("hex");
   const unsubscribeToken =
     existing?.unsubscribeToken ?? crypto.randomBytes(24).toString("hex");
+  const now = new Date();
 
   if (existing) {
     await db
       .update(subscriptions)
-      .set({ verifyToken })
+      .set({ verifyToken, lastVerificationSentAt: now })
       .where(eq(subscriptions.id, existing.id));
   } else {
     await db.insert(subscriptions).values({
@@ -97,6 +149,7 @@ export async function POST(request: Request) {
       verified: false,
       verifyToken,
       unsubscribeToken,
+      lastVerificationSentAt: now,
     });
   }
 
@@ -125,9 +178,5 @@ export async function POST(request: Request) {
     );
   }
 
-  return NextResponse.json({
-    status: "verification_sent",
-    tankId,
-    message: `Confirmation email sent! Click the link in your inbox to activate alerts for ${tank.name}.`,
-  });
+  return uniformResponse;
 }

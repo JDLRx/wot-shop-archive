@@ -20,6 +20,27 @@ export function normalizeHttpsUrl(url: string | null | undefined): string | null
   return url.replace(/^http:\/\//i, "https://");
 }
 
+/**
+ * Strictly permit only http:// or https:// URLs (blocks javascript:, data:, etc.).
+ * Safe to use in both browser and server code.
+ */
+export function sanitizeHttpUrl(
+  raw: string | null | undefined
+): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
 export const TIER_ROMAN: Record<number, string> = {
   1: "I",
   2: "II",

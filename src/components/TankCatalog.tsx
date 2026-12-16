@@ -56,6 +56,7 @@ import {
   formatRelativeDays,
   formatTankType,
   NATION_LABELS,
+  sanitizeHttpUrl,
   TIER_ROMAN,
   TYPE_LABELS,
 } from "@/lib/normalize";
@@ -825,7 +826,7 @@ npm run check:offers`}
 
                     <TableCell className="text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
-                        {tank.lastSale?.sourceUrl && (
+                        {sanitizeHttpUrl(tank.lastSale?.sourceUrl) && (
                           <Button
                             variant="ghost"
                             size="sm"
@@ -833,7 +834,7 @@ npm run check:offers`}
                             asChild
                           >
                             <a
-                              href={tank.lastSale.sourceUrl}
+                              href={sanitizeHttpUrl(tank.lastSale?.sourceUrl)!}
                               target="_blank"
                               rel="noopener noreferrer"
                               title="Open official WoT EU offer"
@@ -1053,9 +1054,9 @@ npm run check:offers`}
                       {row.notes}
                     </div>
                   )}
-                  {row.sourceUrl && (
+                  {sanitizeHttpUrl(row.sourceUrl) && (
                     <a
-                      href={row.sourceUrl}
+                      href={sanitizeHttpUrl(row.sourceUrl)!}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 pt-1 text-xs font-medium text-foreground underline underline-offset-4 hover:text-muted-foreground"

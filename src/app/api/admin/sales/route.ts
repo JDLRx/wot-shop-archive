@@ -1,9 +1,24 @@
-import crypto from "crypto";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getDb, isDatabaseConfigured, sales, tanks } from "@/db";
 import { dispatchSaleNotifications } from "@/lib/notifications";
+import { checkRateLimit } from "@/lib/rate-limit";
+import {
+  getClientIp,
+  hashIdentifier,
+  sanitizeHttpUrl,
+  verifyAdminSecret,
+} from "@/lib/security";
+
+const SafeHttpUrlSchema = z
+  .string()
+  .trim()
+  .refine((val) => val === "" || sanitizeHttpUrl(val) !== null, {
+    message: "Link must be a valid http:// or https:// URL",
+  })
+  .nullable()
+  .optional();
 
 const ManualSaleSchema = z.object({
   tankId: z.coerce.number().int().positive(),
@@ -20,35 +35,38 @@ const ManualSaleSchema = z.object({
   priceLabel: z.string().trim().max(120).nullable().optional(),
   startsAt: z.string().min(1),
   endsAt: z.string().nullable().optional(),
-  sourceUrl: z.string().trim().url().nullable().optional().or(z.literal("")),
+  sourceUrl: SafeHttpUrlSchema,
   sourceTitle: z.string().trim().max(160).nullable().optional(),
   notes: z.string().trim().max(300).nullable().optional(),
   notifySubscribers: z.boolean().default(true),
 });
 
-function verifyAdminSecret(request: Request): boolean {
-  const configured = process.env.ADMIN_SECRET?.trim();
-  if (!configured) return false;
-
-  const authHeader = request.headers.get("authorization") ?? "";
-  const provided =
-    request.headers.get("x-admin-secret")?.trim() ||
-    (authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "");
-
-  if (!provided || provided.length !== configured.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(configured));
-}
-
 export async function POST(request: Request) {
-  if (!verifyAdminSecret(request)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
   if (!isDatabaseConfigured()) {
     return NextResponse.json(
       { error: "Database is not configured." },
       { status: 503 }
     );
+  }
+
+  const ipKey = hashIdentifier("admin:sales", getClientIp(request));
+  const limit = await checkRateLimit({
+    key: ipKey,
+    maxRequests: 30,
+    windowSeconds: 900,
+  });
+  if (!limit.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please try again later." },
+      {
+        status: 429,
+        headers: { "Retry-After": String(limit.retryAfterSeconds) },
+      }
+    );
+  }
+
+  if (!verifyAdminSecret(request)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   let body: unknown;
@@ -71,7 +89,10 @@ export async function POST(request: Request) {
   const endsAt = data.endsAt ? new Date(data.endsAt) : null;
 
   if (Number.isNaN(startsAt.getTime())) {
-    return NextResponse.json({ error: "Invalid startsAt date" }, { status: 400 });
+    return NextResponse.json(
+      { error: "Invalid startsAt date" },
+      { status: 400 }
+    );
   }
   if (endsAt && Number.isNaN(endsAt.getTime())) {
     return NextResponse.json({ error: "Invalid endsAt date" }, { status: 400 });
@@ -96,6 +117,8 @@ export async function POST(request: Request) {
         : `${data.priceAmount.toLocaleString("en-US")} ${data.currency}`
       : null);
 
+  const safeSourceUrl = sanitizeHttpUrl(data.sourceUrl);
+
   const [created] = await db
     .insert(sales)
     .values({
@@ -108,7 +131,7 @@ export async function POST(request: Request) {
       endsAt,
       sourceType: "manual_admin",
       sourceTitle: data.sourceTitle || `Manual offer (${tank.name})`,
-      sourceUrl: data.sourceUrl || null,
+      sourceUrl: safeSourceUrl,
       notes: data.notes || null,
     })
     .returning();

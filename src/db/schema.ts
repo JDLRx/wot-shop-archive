@@ -95,6 +95,9 @@ export const subscriptions = pgTable(
       .notNull()
       .defaultNow(),
     verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    lastVerificationSentAt: timestamp("last_verification_sent_at", {
+      withTimezone: true,
+    }),
   },
   (table) => [
     uniqueIndex("subscriptions_email_tank_uidx").on(table.email, table.tankId),
@@ -121,6 +124,14 @@ export const notificationLogs = pgTable(
     ),
   ]
 );
+
+export const rateLimits = pgTable("rate_limits", {
+  key: text("key").notNull().primaryKey(),
+  count: integer("count").notNull().default(1),
+  windowStart: timestamp("window_start", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
 
 export type Tank = typeof tanks.$inferSelect;
 export type NewTank = typeof tanks.$inferInsert;
