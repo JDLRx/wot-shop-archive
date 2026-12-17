@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bell, CheckCircle2 } from "lucide-react";
+import { Bell, Check, CheckCircle2, Loader2, MailCheck } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -43,11 +43,9 @@ export function TankSubscribeForm({
 }: TankSubscribeFormProps) {
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [email, setEmail] = useState("");
+  const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState<{
-    type: "success" | "error";
-    text: string;
-  } | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     const ids = readSubscribedFromBrowser();
@@ -60,35 +58,25 @@ export function TankSubscribeForm({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const trimmedEmail = email.trim();
     setSubmitting(true);
-    setFeedback(null);
+    setErrorMsg(null);
 
     try {
       const res = await fetch("/api/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, tankId }),
+        body: JSON.stringify({ email: trimmedEmail, tankId }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setFeedback({
-          type: "error",
-          text: data.error || "Could not create alert subscription.",
-        });
+        setErrorMsg(data.error || "Could not create alert subscription.");
       } else {
-        setFeedback({
-          type: "success",
-          text:
-            data.message ||
-            `If you aren't already subscribed, we've sent a confirmation link to your inbox for ${tankName}.`,
-        });
+        setSubmittedEmail(trimmedEmail);
         setEmail("");
       }
     } catch {
-      setFeedback({
-        type: "error",
-        text: "Network error. Please try again.",
-      });
+      setErrorMsg("Network error. Please try again.");
     } finally {
       setSubmitting(false);
     }
@@ -98,8 +86,16 @@ export function TankSubscribeForm({
     <Card>
       <CardHeader>
         <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg border bg-secondary text-foreground">
-            {isSubscribed ? (
+          <span
+            className={
+              submittedEmail
+                ? "flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-500/40 bg-emerald-500/15 text-emerald-500 animate-pop-in"
+                : "flex h-9 w-9 items-center justify-center rounded-lg border bg-secondary text-foreground"
+            }
+          >
+            {submittedEmail ? (
+              <MailCheck className="h-4 w-4" />
+            ) : isSubscribed ? (
               <CheckCircle2 className="h-4 w-4" />
             ) : (
               <Bell className="h-4 w-4" />
@@ -107,51 +103,97 @@ export function TankSubscribeForm({
           </span>
           <div>
             <CardTitle className="text-base">
-              {isSubscribed
-                ? `Alert Active for ${tankName}`
-                : `Get Restock Alerts for ${tankName}`}
+              {submittedEmail
+                ? "Check your inbox!"
+                : isSubscribed
+                  ? `Alert Active for ${tankName}`
+                  : `Get Restock Alerts for ${tankName}`}
             </CardTitle>
             <CardDescription className="mt-0.5">
-              {isSubscribed
-                ? `Already subscribed in this browser for Tier ${tierLabel} ${tankName}. You can add another email below.`
-                : `Get an email when Tier ${tierLabel} ${tankName} goes on sale on WoT EU. Double opt-in and one-click unsubscribe.`}
+              {submittedEmail ? (
+                <>
+                  We sent a confirmation link to{" "}
+                  <strong className="font-semibold text-foreground">
+                    {submittedEmail}
+                  </strong>{" "}
+                  for Tier {tierLabel} {tankName}.
+                </>
+              ) : isSubscribed ? (
+                `Already subscribed in this browser for Tier ${tierLabel} ${tankName}. You can add another email below.`
+              ) : (
+                `Get an email when Tier ${tierLabel} ${tankName} goes on sale on WoT EU. Double opt-in and one-click unsubscribe.`
+              )}
             </CardDescription>
           </div>
         </div>
       </CardHeader>
 
       <CardContent>
-        <form onSubmit={handleSubmit} className="space-y-3">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-            <div className="flex-1 space-y-1.5">
-              <Label htmlFor="tank-page-email">Email address</Label>
-              <Input
-                id="tank-page-email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-              />
+        {submittedEmail ? (
+          <div className="space-y-3 animate-pop-in">
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs leading-relaxed text-emerald-700 dark:text-emerald-300">
+              Click the link in your email to activate your alert. If you
+              already confirmed this tank earlier, you&apos;re all set — check
+              your spam folder if nothing arrives within a minute.
             </div>
-            <Button
-              type="submit"
-              disabled={submitting}
-              className="sm:w-auto w-full"
-            >
-              <Bell className="h-4 w-4" />
-              {submitting ? "Sending..." : "Notify Me"}
-            </Button>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="button"
+                disabled
+                className="bg-emerald-600 text-white opacity-100 dark:bg-emerald-600"
+              >
+                <Check className="h-4 w-4" strokeWidth={2.5} />
+                Confirmation Email Sent
+              </Button>
+              <button
+                type="button"
+                onClick={() => setSubmittedEmail(null)}
+                className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground cursor-pointer"
+              >
+                Use a different email
+              </button>
+            </div>
           </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-3">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+              <div className="flex-1 space-y-1.5">
+                <Label htmlFor="tank-page-email">Email address</Label>
+                <Input
+                  id="tank-page-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                />
+              </div>
+              <Button
+                type="submit"
+                disabled={submitting}
+                className="sm:w-auto w-full"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Sending...
+                  </>
+                ) : (
+                  <>
+                    <Bell className="h-4 w-4" />
+                    Notify Me
+                  </>
+                )}
+              </Button>
+            </div>
 
-          {feedback && (
-            <Alert
-              variant={feedback.type === "error" ? "destructive" : "default"}
-            >
-              <AlertDescription>{feedback.text}</AlertDescription>
-            </Alert>
-          )}
-        </form>
+            {errorMsg && (
+              <Alert variant="destructive">
+                <AlertDescription>{errorMsg}</AlertDescription>
+              </Alert>
+            )}
+          </form>
+        )}
       </CardContent>
     </Card>
   );

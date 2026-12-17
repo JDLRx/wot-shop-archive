@@ -14,8 +14,11 @@ import {
   ArrowUp,
   ArrowUpDown,
   Calendar,
+  Check,
   CheckCircle2,
   ExternalLink,
+  Loader2,
+  MailCheck,
   Search,
 } from "lucide-react";
 import {
@@ -267,6 +270,7 @@ export function TankCatalog({
   const [subscribeTank, setSubscribeTank] =
     useState<TankWithSaleSummary | null>(null);
   const [email, setEmail] = useState("");
+  const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [subFeedback, setSubFeedback] = useState<{
     type: "success" | "error";
@@ -419,11 +423,13 @@ export function TankCatalog({
   const handleOpenSubscribe = useCallback((tank: TankWithSaleSummary) => {
     setSubscribeTank(tank);
     setSubFeedback(null);
+    setSubmittedEmail(null);
   }, []);
 
   async function handleSubscribe(e: React.FormEvent) {
     e.preventDefault();
     if (!subscribeTank) return;
+    const trimmedEmail = email.trim();
     setSubmitting(true);
     setSubFeedback(null);
 
@@ -431,7 +437,7 @@ export function TankCatalog({
       const res = await fetch("/api/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, tankId: subscribeTank.tankId }),
+        body: JSON.stringify({ email: trimmedEmail, tankId: subscribeTank.tankId }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -440,9 +446,10 @@ export function TankCatalog({
           text: data.error || "Could not create alert subscription.",
         });
       } else {
+        setSubmittedEmail(trimmedEmail);
         setSubFeedback({
           type: "success",
-          text: data.message || "Check your inbox to confirm your alert!",
+          text: data.message || "Confirmation email sent!",
         });
         if (data.status === "verification_sent") {
           setPendingIds((prev) => new Set([...prev, subscribeTank.tankId]));
@@ -857,68 +864,134 @@ npm run check:offers`}
       <Dialog
         open={Boolean(subscribeTank)}
         onOpenChange={(open) => {
-          if (!open) setSubscribeTank(null);
+          if (!open) {
+            setSubscribeTank(null);
+            setSubmittedEmail(null);
+            setSubFeedback(null);
+          }
         }}
       >
         <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              {subscribeTank && subscribedIds.has(subscribeTank.tankId)
-                ? "Alert Already Active"
-                : "Get Sale Alerts"}
-            </DialogTitle>
-            <DialogDescription>
-              {subscribeTank ? (
-                subscribedIds.has(subscribeTank.tankId) ? (
-                  <>
-                    You are already subscribed to email alerts for{" "}
-                    <strong className="text-foreground">
-                      Tier {TIER_ROMAN[subscribeTank.tier]} {subscribeTank.name}
-                    </strong>
-                    . Use the unsubscribe link in any alert email to cancel, or
-                    add another email address below.
-                  </>
-                ) : (
-                  <>
-                    Notify me when{" "}
-                    <strong className="text-foreground">
-                      Tier {TIER_ROMAN[subscribeTank.tier]} {subscribeTank.name}
-                    </strong>{" "}
-                    goes on sale on WoT EU. Double opt-in &amp; one-click
-                    unsubscribe included.
-                  </>
-                )
-              ) : null}
-            </DialogDescription>
-          </DialogHeader>
+          {submittedEmail && subFeedback?.type === "success" && subscribeTank ? (
+            <div className="space-y-5 py-2 text-center">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-emerald-500/40 bg-emerald-500/15 text-emerald-500 animate-pop-in">
+                <MailCheck className="h-7 w-7" />
+              </div>
 
-          <form onSubmit={handleSubscribe} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="subscribe-email">Email address</Label>
-              <Input
-                id="subscribe-email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-              />
+              <DialogHeader className="sm:text-center">
+                <DialogTitle className="text-xl">Check your inbox!</DialogTitle>
+                <DialogDescription className="text-sm leading-relaxed">
+                  We sent a confirmation link to{" "}
+                  <strong className="font-semibold text-foreground break-all">
+                    {submittedEmail}
+                  </strong>{" "}
+                  for{" "}
+                  <strong className="font-semibold text-foreground">
+                    Tier {TIER_ROMAN[subscribeTank.tier]} {subscribeTank.name}
+                  </strong>
+                  .
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs leading-relaxed text-emerald-700 dark:text-emerald-300">
+                Click the link in your email to activate your alert. If you
+                already confirmed this tank earlier, you&apos;re all set — check
+                your spam folder if nothing arrives within a minute.
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setSubscribeTank(null);
+                    setSubmittedEmail(null);
+                    setSubFeedback(null);
+                  }}
+                  className="w-full bg-emerald-600 text-white hover:bg-emerald-500 dark:bg-emerald-600 dark:hover:bg-emerald-500 animate-pop-in"
+                >
+                  <Check className="h-4 w-4" strokeWidth={2.5} />
+                  Email Sent — Done
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubmittedEmail(null);
+                    setSubFeedback(null);
+                  }}
+                  className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground cursor-pointer"
+                >
+                  Typed the wrong email? Try another address
+                </button>
+              </div>
             </div>
+          ) : (
+            <>
+              <DialogHeader>
+                <DialogTitle>
+                  {subscribeTank && subscribedIds.has(subscribeTank.tankId)
+                    ? "Alert Already Active"
+                    : "Get Sale Alerts"}
+                </DialogTitle>
+                <DialogDescription>
+                  {subscribeTank ? (
+                    subscribedIds.has(subscribeTank.tankId) ? (
+                      <>
+                        You are already subscribed to email alerts for{" "}
+                        <strong className="text-foreground">
+                          Tier {TIER_ROMAN[subscribeTank.tier]}{" "}
+                          {subscribeTank.name}
+                        </strong>
+                        . Use the unsubscribe link in any alert email to cancel,
+                        or add another email address below.
+                      </>
+                    ) : (
+                      <>
+                        Notify me when{" "}
+                        <strong className="text-foreground">
+                          Tier {TIER_ROMAN[subscribeTank.tier]}{" "}
+                          {subscribeTank.name}
+                        </strong>{" "}
+                        goes on sale on WoT EU. Double opt-in &amp; one-click
+                        unsubscribe included.
+                      </>
+                    )
+                  ) : null}
+                </DialogDescription>
+              </DialogHeader>
 
-            {subFeedback && (
-              <Alert
-                variant={
-                  subFeedback.type === "error" ? "destructive" : "default"
-                }
-              >
-                <AlertDescription>{subFeedback.text}</AlertDescription>
-              </Alert>
-            )}
+              <form onSubmit={handleSubscribe} className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="subscribe-email">Email address</Label>
+                  <Input
+                    id="subscribe-email"
+                    type="email"
+                    required
+                    autoFocus
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                  />
+                </div>
 
-            <Button type="submit" disabled={submitting} className="w-full">
-              {submitting ? "Sending confirmation..." : "Subscribe to Alerts"}
-            </Button>
-          </form>
+                {subFeedback?.type === "error" && (
+                  <Alert variant="destructive">
+                    <AlertDescription>{subFeedback.text}</AlertDescription>
+                  </Alert>
+                )}
+
+                <Button type="submit" disabled={submitting} className="w-full">
+                  {submitting ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Sending confirmation...
+                    </>
+                  ) : (
+                    "Subscribe to Alerts"
+                  )}
+                </Button>
+              </form>
+            </>
+          )}
         </DialogContent>
       </Dialog>
 
