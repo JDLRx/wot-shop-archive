@@ -59,3 +59,28 @@ export async function GET(request: Request) {
   });
   return response;
 }
+
+// RFC 8058 One-Click Unsubscribe support for mail clients (List-Unsubscribe-Post)
+export async function POST(request: Request) {
+  const url = new URL(request.url);
+  const token = url.searchParams.get("token")?.trim();
+
+  if (!token || !isDatabaseConfigured()) {
+    return NextResponse.json({ error: "Invalid token" }, { status: 400 });
+  }
+
+  const db = getDb();
+  const [sub] = await db
+    .select()
+    .from(subscriptions)
+    .where(eq(subscriptions.unsubscribeToken, token))
+    .limit(1);
+
+  if (sub) {
+    await db.delete(subscriptions).where(eq(subscriptions.id, sub.id));
+    await syncTankWatchersCount(sub.tankId);
+    revalidateTag(CATALOG_CACHE_TAG);
+  }
+
+  return NextResponse.json({ ok: true });
+}
