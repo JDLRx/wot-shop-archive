@@ -1,4 +1,4 @@
-# World of Tanks EU — Tank Sales Tracker
+# WoTAlerts — World of Tanks EU Tank Sales & Alerts
 
 A **100% automated, €0/year** web app that tracks when World of Tanks (EU) premium and special tanks were last sold, with free double opt-in email notifications when a tank returns.
 

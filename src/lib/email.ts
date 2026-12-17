@@ -53,7 +53,7 @@ export function getAppUrl(): string {
 export async function sendEmail(msg: EmailMessage): Promise<void> {
   const from =
     process.env.EMAIL_FROM ||
-    `WoT EU Tank Tracker <${process.env.SMTP_USER ?? "noreply@localhost"}>`;
+    `WoTAlerts <${process.env.SMTP_USER ?? "noreply@localhost"}>`;
 
   if (!isEmailConfigured()) {
     console.warn(
@@ -86,7 +86,7 @@ export async function sendVerificationEmail(params: {
 
   await sendEmail({
     to: params.to,
-    subject: `Confirm alert for Tier ${tierLabel} ${params.tankName} — WoT EU Tank Tracker`,
+    subject: `Confirm alert for Tier ${tierLabel} ${params.tankName} — WoTAlerts`,
     text: [
       `Confirm your World of Tanks EU sale alert for Tier ${tierLabel} ${params.tankName}.`,
       "",
@@ -96,7 +96,7 @@ export async function sendVerificationEmail(params: {
     ].join("\n"),
     html: `
       <div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:0 auto;padding:24px;background:#0f172a;color:#e2e8f0;border-radius:12px;">
-        <h2 style="margin:0 0 12px;color:#f59e0b;">Confirm your WoT EU Tank Alert</h2>
+        <h2 style="margin:0 0 12px;color:#f59e0b;">Confirm your WoTAlerts subscription</h2>
         <p style="margin:0 0 16px;line-height:1.5;">
           You asked to be notified when <strong>Tier ${escapeHtml(tierLabel)} ${escapeHtml(params.tankName)}</strong> goes on sale on the EU server.
         </p>
@@ -134,7 +134,7 @@ export async function sendSaleAlertEmail(params: {
 
   await sendEmail({
     to: params.to,
-    subject: `ON SALE NOW: Tier ${tierLabel} ${params.tankName} (WoT EU)`,
+    subject: `ON SALE NOW: Tier ${tierLabel} ${params.tankName} — WoTAlerts (EU)`,
     text: [
       `Tier ${tierLabel} ${params.tankName} is available on World of Tanks EU!`,
       "",

@@ -32,7 +32,7 @@ async function fetchArchivePageLinks(pageNo: number): Promise<string[]> {
   const url = pageNo === 1 ? SPECIALS_BASE : `${SPECIALS_BASE}p${pageNo}/`;
   const res = await fetch(url, {
     headers: {
-      "User-Agent": "WoT-EU-Tank-Tracker/1.0 (+https://github.com)",
+      "User-Agent": "WoTAlerts/1.0 (+https://github.com)",
       "Accept-Language": "en-US,en;q=0.9",
     },
     cache: "no-store",

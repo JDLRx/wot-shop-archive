@@ -57,7 +57,7 @@ export async function fetchWotEuRss(
 ): Promise<RssArticleItem[]> {
   const res = await fetch(rssUrl, {
     headers: {
-      "User-Agent": "WoT-EU-Tank-Tracker/1.0 (+https://github.com)",
+      "User-Agent": "WoTAlerts/1.0 (+https://github.com)",
       Accept: "application/rss+xml, application/xml, text/xml",
     },
     cache: "no-store",
@@ -145,7 +145,7 @@ export function isCandidateOfferArticle(item: RssArticleItem): boolean {
 export async function fetchArticleHtml(url: string): Promise<string> {
   const res = await fetch(url, {
     headers: {
-      "User-Agent": "WoT-EU-Tank-Tracker/1.0 (+https://github.com)",
+      "User-Agent": "WoTAlerts/1.0 (+https://github.com)",
       "Accept-Language": "en-US,en;q=0.9",
     },
     cache: "no-store",

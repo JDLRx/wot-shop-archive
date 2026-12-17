@@ -13,12 +13,13 @@ const siteBaseUrl = getSiteBaseUrl();
 export const metadata: Metadata = {
   metadataBase: new URL(siteBaseUrl),
   title: {
-    default: "WoT EU Tank Sales Tracker — Last Sold Dates & Alerts",
-    template: "%s | WoT EU Tank Tracker",
+    default: "WoTAlerts — World of Tanks EU Tank Sales & Restock Alerts",
+    template: "%s | WoTAlerts",
   },
   description:
-    "Track when World of Tanks (EU) premium and special tanks were last sold, check their gold or EUR price history, and subscribe for free restock email alerts.",
+    "Track when World of Tanks (EU) premium and special tanks were last sold, check their gold or EUR price history, and get free restock email alerts with WoTAlerts.",
   keywords: [
+    "WoTAlerts",
     "World of Tanks EU",
     "WoT EU premium shop",
     "WoT tank last sold",
@@ -30,15 +31,15 @@ export const metadata: Metadata = {
   },
   openGraph: {
     type: "website",
-    siteName: "WoT EU Tank Tracker",
-    title: "WoT EU Tank Sales Tracker — Last Sold Dates & Alerts",
+    siteName: "WoTAlerts",
+    title: "WoTAlerts — World of Tanks EU Tank Sales & Restock Alerts",
     description:
       "Track when World of Tanks (EU) premium tanks were last sold, check price history, and get free email alerts when a tank returns.",
     url: "/",
   },
   twitter: {
     card: "summary",
-    title: "WoT EU Tank Sales Tracker — Last Sold Dates & Alerts",
+    title: "WoTAlerts — World of Tanks EU Tank Sales & Restock Alerts",
     description:
       "Track when World of Tanks (EU) premium tanks were last sold and get free email alerts when a tank returns.",
   },
@@ -69,10 +70,10 @@ export default function RootLayout({
                 </span>
                 <div>
                   <span className="block text-sm font-semibold tracking-tight text-foreground sm:text-base">
-                    WoT EU Tank Tracker
+                    WoTAlerts
                   </span>
                   <span className="block text-[11px] text-muted-foreground">
-                    Premium Tank Sales &amp; Email Alerts
+                    WoT EU Tank Sales &amp; Alerts
                   </span>
                 </div>
               </Link>

@@ -216,7 +216,7 @@ export default async function TankDetailPage({
       ? `According to the official Wargaming Encyclopedia API, ${tank.name} has a base value of ${tank.priceGold.toLocaleString("en-US")} Gold. Actual bundle prices in Gold or EUR vary by offer.`
       : `Wargaming does not publish a fixed base gold value for ${tank.name}; pricing depends on the specific Premium Shop, Auction, or special event bundle.`;
 
-  const faqNotifyAnswer = `Enter your email in the restock alert form on this page and click the confirmation link in your inbox. Our tracker checks official World of Tanks EU offers every 2 hours and emails you automatically when ${tank.name} returns.`;
+  const faqNotifyAnswer = `Enter your email in the restock alert form on this page and click the confirmation link in your inbox. WoTAlerts checks official World of Tanks EU offers every 2 hours and emails you automatically when ${tank.name} returns.`;
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -227,7 +227,7 @@ export default async function TankDetailPage({
           {
             "@type": "ListItem",
             position: 1,
-            name: "WoT EU Tank Tracker",
+            name: "WoTAlerts",
             item: siteBaseUrl,
           },
           {
