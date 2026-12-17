@@ -23,7 +23,13 @@ const ConfirmedOfferSchema = z.object({
     .string()
     .nullable()
     .optional()
-    .transform((s) => (s ? s.trim().slice(0, 120) : s)),
+    .transform((s) => {
+      if (!s) return null;
+      const trimmed = s.trim();
+      // Only allow short, actual numeric price labels (e.g. "€39.99", "10,300 Gold")
+      if (trimmed.length > 28 || !/\d/.test(trimmed)) return null;
+      return trimmed;
+    }),
   notes: z
     .string()
     .nullable()
@@ -93,7 +99,7 @@ export async function verifyOffersWithAi(
       "1. ONLY include tanks that the player can actually BUY/OBTAIN as a vehicle in this offer.",
       "2. EXCLUDE tanks that are only mentioned for a 2D/3D style, camo, decal, rental, Twitch drop, balance patch, comparison, or non-tank bundle (boosters, credits, gold-only packs, merch).",
       "3. ONLY use tankId values that appear verbatim in the CANDIDATE LIST.",
-      "4. If the article states a specific EUR, Gold, or Bonds price for a tank, extract priceAmount + currency + priceLabel. If no exact price is stated, leave priceAmount and currency as null (do not guess EUR prices).",
+      "4. If the article states a specific EUR, Gold, or Bonds price for a tank, extract priceAmount + currency + a SHORT priceLabel (max 24 chars, e.g. '€39.99' or '10,300 Gold'). If no exact numeric price is stated, leave priceAmount, currency, and priceLabel as null — NEVER put sentences or bundle explanations in priceLabel (use notes instead).",
       "5. Choose the best channel: premium_shop, ingame_gold, auction, trade_in, event, or other.",
       "",
       `ARTICLE TITLE: ${article.title}`,

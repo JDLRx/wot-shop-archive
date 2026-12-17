@@ -133,12 +133,16 @@ function getPriceDisplay(tank: TankWithSaleSummary): {
   }
 
   if (sale?.priceLabel) {
-    return {
-      primary: sale.priceLabel,
-      unit: null,
-      sublabel: channelLabel ?? "Offer",
-      isBaseEstimate: false,
-    };
+    const trimmed = sale.priceLabel.trim();
+    // Ignore verbose prose labels in the compact table column; full details stay in History/tank page
+    if (trimmed.length <= 26 && /\d/.test(trimmed)) {
+      return {
+        primary: trimmed,
+        unit: null,
+        sublabel: channelLabel ?? "Offer",
+        isBaseEstimate: false,
+      };
+    }
   }
 
   if (tank.priceGold) {
@@ -792,21 +796,22 @@ npm run check:offers`}
                       )}
                     </TableCell>
 
-                    <TableCell className="whitespace-nowrap">
-                      <div className="space-y-0.5">
+                    <TableCell className="max-w-[200px]">
+                      <div className="space-y-0.5 overflow-hidden">
                         {price.primary ? (
-                          <div className="flex items-baseline gap-1.5">
+                          <div className="flex items-baseline gap-1.5 min-w-0">
                             <span
+                              title={price.primary}
                               className={
                                 price.isBaseEstimate
-                                  ? "text-base font-semibold tracking-tight tabular-nums text-foreground/85"
-                                  : "text-lg font-bold tracking-tight tabular-nums text-foreground"
+                                  ? "truncate text-base font-semibold tracking-tight tabular-nums text-foreground/85"
+                                  : "truncate text-lg font-bold tracking-tight tabular-nums text-foreground"
                               }
                             >
                               {price.primary}
                             </span>
                             {price.unit && (
-                              <span className="text-xs font-medium text-muted-foreground">
+                              <span className="shrink-0 text-xs font-medium text-muted-foreground">
                                 {price.unit}
                               </span>
                             )}
@@ -816,7 +821,10 @@ npm run check:offers`}
                             —
                           </span>
                         )}
-                        <div className="text-xs text-muted-foreground">
+                        <div
+                          title={price.sublabel}
+                          className="truncate text-xs text-muted-foreground"
+                        >
                           {price.sublabel}
                         </div>
                       </div>
