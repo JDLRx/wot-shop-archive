@@ -1,5 +1,15 @@
-import { and, asc, count, desc, eq, or } from "drizzle-orm";
-import { getDb, isDatabaseConfigured, sales, subscriptions, tanks, type Sale, type Tank } from "@/db";
+import { and, asc, count, desc, eq, max, or } from "drizzle-orm";
+import {
+  getDb,
+  isDatabaseConfigured,
+  processedArticles,
+  sales,
+  subscriptions,
+  syncStatus,
+  tanks,
+  type Sale,
+  type Tank,
+} from "@/db";
 import { buildTankSlugMap, slugifyTankName } from "@/lib/normalize";
 
 export interface TankWithSaleSummary {
@@ -57,22 +67,23 @@ export interface TankPageData {
   relatedTanks: RelatedTankItem[];
 }
 
+export interface DataFreshness {
+  lastCheckedAt: string | null;
+  lastTankSyncAt: string | null;
+}
+
 export async function getTanksWithSales(options?: {
   includeTechTree?: boolean;
 }): Promise<{
   configured: boolean;
   tanks: TankWithSaleSummary[];
-  stats: {
-    totalTracked: number;
-    activeSalesNow: number;
-    totalSalesRecorded: number;
-  };
+  freshness: DataFreshness;
 }> {
   if (!isDatabaseConfigured()) {
     return {
       configured: false,
       tanks: [],
-      stats: { totalTracked: 0, activeSalesNow: 0, totalSalesRecorded: 0 },
+      freshness: { lastCheckedAt: null, lastTankSyncAt: null },
     };
   }
 
@@ -99,7 +110,6 @@ export async function getTanksWithSales(options?: {
   }
 
   const now = Date.now();
-  let activeSalesNow = 0;
   const slugMap = buildTankSlugMap(tankRows);
 
   const combined: TankWithSaleSummary[] = tankRows.map((t) => {
@@ -113,8 +123,6 @@ export async function getTanksWithSales(options?: {
         : start + 7 * 24 * 60 * 60 * 1000;
       return start <= now && now <= end;
     });
-
-    if (isOnSaleNow) activeSalesNow++;
 
     return {
       tankId: t.tankId,
@@ -159,13 +167,26 @@ export async function getTanksWithSales(options?: {
     return a.name.localeCompare(b.name);
   });
 
+  const [statusRows, lastArticleRow, lastTankRow] = await Promise.all([
+    db.select().from(syncStatus).catch(() => []),
+    db
+      .select({ latest: max(processedArticles.processedAt) })
+      .from(processedArticles),
+    db.select({ latest: max(tanks.updatedAt) }).from(tanks),
+  ]);
+
+  const statusByKey = new Map(statusRows.map((r) => [r.key, r.lastRunAt]));
+  const lastCheckedDate =
+    statusByKey.get("offers_check") ?? lastArticleRow[0]?.latest ?? null;
+  const lastTankSyncDate =
+    statusByKey.get("tank_sync") ?? lastTankRow[0]?.latest ?? null;
+
   return {
     configured: true,
     tanks: combined,
-    stats: {
-      totalTracked: combined.length,
-      activeSalesNow,
-      totalSalesRecorded: saleRows.length,
+    freshness: {
+      lastCheckedAt: lastCheckedDate ? lastCheckedDate.toISOString() : null,
+      lastTankSyncAt: lastTankSyncDate ? lastTankSyncDate.toISOString() : null,
     },
   };
 }

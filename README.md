@@ -1,8 +1,8 @@
 # WoTAlerts — World of Tanks EU Tank Sales & Alerts
 
-A **100% automated, €0/year** web app that tracks when World of Tanks (EU) premium and special tanks were last sold, with free double opt-in email notifications when a tank returns.
+Tracks when World of Tanks (EU) premium and special tanks were last sold, with double opt-in email notifications when a tank comes back on sale.
 
-## Tech Stack (€0/year)
+## Tech Stack
 - **Frontend & API:** Next.js (App Router, TypeScript, Tailwind CSS, **shadcn/ui** classic monochrome theme with light/dark toggle) on **Vercel Free Tier** (`*.vercel.app`)
 - **Database:** **Neon** Serverless PostgreSQL + **Drizzle ORM** (auto-sleeps and wakes seamlessly — no manual resume needed)
 - **Master Tank Catalog:** Official Wargaming EU Encyclopedia API (`api.worldoftanks.eu/wot/encyclopedia/vehicles/`) synced weekly via GitHub Actions
@@ -47,7 +47,7 @@ npm run check:offers -- --dry-run
 2. Add the environment variables from `.env.example` in Vercel → **Project Settings → Environment Variables** (set `NEXT_PUBLIC_APP_URL` to your `https://<your-app>.vercel.app` URL).
 3. Deploy!
 
-### 4. Enable 100% Automated GitHub Actions
+### 4. Enable Automated GitHub Actions
 In your GitHub repo → **Settings → Secrets and variables → Actions**, add:
 - `DATABASE_URL`
 - `WG_APPLICATION_ID`

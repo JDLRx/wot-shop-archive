@@ -13,11 +13,11 @@ const siteBaseUrl = getSiteBaseUrl();
 export const metadata: Metadata = {
   metadataBase: new URL(siteBaseUrl),
   title: {
-    default: "WoTAlerts — World of Tanks EU Tank Sales & Restock Alerts",
+    default: "WoTAlerts | World of Tanks EU Tank Sales & Alerts",
     template: "%s | WoTAlerts",
   },
   description:
-    "Track when World of Tanks (EU) premium and special tanks were last sold, check their gold or EUR price history, and get free restock email alerts with WoTAlerts.",
+    "World of Tanks EU premium tank sale history, prices, and email notifications when a tank comes back to the shop.",
   keywords: [
     "WoTAlerts",
     "World of Tanks EU",
@@ -32,16 +32,16 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     siteName: "WoTAlerts",
-    title: "WoTAlerts — World of Tanks EU Tank Sales & Restock Alerts",
+    title: "WoTAlerts | World of Tanks EU Tank Sales & Alerts",
     description:
-      "Track when World of Tanks (EU) premium tanks were last sold, check price history, and get free email alerts when a tank returns.",
+      "World of Tanks EU premium tank sale history, prices, and email notifications when a tank returns.",
     url: "/",
   },
   twitter: {
     card: "summary",
-    title: "WoTAlerts — World of Tanks EU Tank Sales & Restock Alerts",
+    title: "WoTAlerts | World of Tanks EU Tank Sales & Alerts",
     description:
-      "Track when World of Tanks (EU) premium tanks were last sold and get free email alerts when a tank returns.",
+      "World of Tanks EU premium tank sale history and email alerts when a tank returns.",
   },
   verification: process.env.GOOGLE_SITE_VERIFICATION
     ? { google: process.env.GOOGLE_SITE_VERIFICATION }

@@ -47,8 +47,7 @@ export function getAppUrl(): string {
 }
 
 /**
- * Isolated email sender wrapper. Uses Gmail SMTP (Nodemailer) for €0 without
- * a custom domain; swap this function body to Resend/Brevo if you add a domain later.
+ * Isolated email sender wrapper using SMTP (Nodemailer).
  */
 export async function sendEmail(msg: EmailMessage): Promise<void> {
   const from =

@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { config as loadEnv } from "dotenv";
 import { sql } from "drizzle-orm";
-import { getDb, tanks } from "../src/db";
+import { getDb, syncStatus, tanks } from "../src/db";
 import { fetchAllWargamingTanks } from "../src/lib/wargaming";
 
 // Also load .env.local when running locally
@@ -57,6 +57,21 @@ async function main() {
         },
       });
   }
+
+  await db
+    .insert(syncStatus)
+    .values({
+      key: "tank_sync",
+      lastRunAt: new Date(),
+      summary: `Synced ${allTanks.length} vehicles (${premiumCount} premium/gift).`,
+    })
+    .onConflictDoUpdate({
+      target: syncStatus.key,
+      set: {
+        lastRunAt: new Date(),
+        summary: `Synced ${allTanks.length} vehicles (${premiumCount} premium/gift).`,
+      },
+    });
 
   console.log(`Synced ${allTanks.length} tanks into PostgreSQL.`);
 }

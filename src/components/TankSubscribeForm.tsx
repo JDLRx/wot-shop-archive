@@ -92,8 +92,8 @@ export function TankSubscribeForm({
             </CardTitle>
             <CardDescription className="mt-0.5">
               {initialSubscribed
-                ? `This browser is already subscribed to email alerts for Tier ${tierLabel} ${tankName}. You can also register another email below.`
-                : `Receive a free email the moment Tier ${tierLabel} ${tankName} returns to the World of Tanks EU shop. Double opt-in & one-click unsubscribe included.`}
+                ? `Already subscribed in this browser for Tier ${tierLabel} ${tankName}. You can add another email below.`
+                : `Get an email when Tier ${tierLabel} ${tankName} goes on sale on WoT EU. Double opt-in and one-click unsubscribe.`}
             </CardDescription>
           </div>
         </div>

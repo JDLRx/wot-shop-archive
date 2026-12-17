@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { config as loadEnv } from "dotenv";
 import { inArray } from "drizzle-orm";
-import { getDb, processedArticles, sales, tanks } from "../src/db";
+import { getDb, processedArticles, sales, syncStatus, tanks } from "../src/db";
 import { verifyOffersWithAi } from "../src/lib/ai-verifier";
 import { dispatchSaleNotifications } from "../src/lib/notifications";
 import {
@@ -41,6 +41,22 @@ async function main() {
   console.log(`${unprocessed.length} unprocessed article(s) to evaluate.`);
 
   if (unprocessed.length === 0) {
+    if (db && !dryRun) {
+      await db
+        .insert(syncStatus)
+        .values({
+          key: "offers_check",
+          lastRunAt: new Date(),
+          summary: "Checked RSS feed; no new articles.",
+        })
+        .onConflictDoUpdate({
+          target: syncStatus.key,
+          set: {
+            lastRunAt: new Date(),
+            summary: "Checked RSS feed; no new articles.",
+          },
+        });
+    }
     console.log("Nothing new to process. Done.");
     return;
   }
@@ -210,6 +226,23 @@ async function main() {
           .onConflictDoNothing();
       }
     }
+  }
+
+  if (!dryRun) {
+    await db
+      .insert(syncStatus)
+      .values({
+        key: "offers_check",
+        lastRunAt: new Date(),
+        summary: `Scanned ${unprocessed.length} article(s); recorded ${totalNewSales} new sale(s).`,
+      })
+      .onConflictDoUpdate({
+        target: syncStatus.key,
+        set: {
+          lastRunAt: new Date(),
+          summary: `Scanned ${unprocessed.length} article(s); recorded ${totalNewSales} new sale(s).`,
+        },
+      });
   }
 
   console.log(`Finished checking offers. Recorded ${totalNewSales} new sale(s).`);

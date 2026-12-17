@@ -133,6 +133,14 @@ export const rateLimits = pgTable("rate_limits", {
     .defaultNow(),
 });
 
+export const syncStatus = pgTable("sync_status", {
+  key: text("key").notNull().primaryKey(),
+  lastRunAt: timestamp("last_run_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  summary: text("summary"),
+});
+
 export type Tank = typeof tanks.$inferSelect;
 export type NewTank = typeof tanks.$inferInsert;
 export type Sale = typeof sales.$inferSelect;

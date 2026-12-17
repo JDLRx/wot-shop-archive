@@ -10,9 +10,8 @@ export default async function HomePage({
 }: {
   searchParams: Promise<{ notice?: string; tank?: string }>;
 }) {
-  const [{ configured, tanks, stats }, params, cookieStore] = await Promise.all(
-    [getTanksWithSales(), searchParams, cookies()]
-  );
+  const [{ configured, tanks, freshness }, params, cookieStore] =
+    await Promise.all([getTanksWithSales(), searchParams, cookies()]);
 
   const initialSubscribedTankIds = parseSubscribedCookie(
     cookieStore.get(SUBSCRIBED_COOKIE_NAME)?.value
@@ -23,7 +22,7 @@ export default async function HomePage({
       configured={configured}
       initialTanks={tanks}
       initialSubscribedTankIds={initialSubscribedTankIds}
-      stats={stats}
+      freshness={freshness}
       notice={params.notice ?? null}
       noticeTank={params.tank ?? null}
     />
