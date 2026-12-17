@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
-import { cookies } from "next/headers";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import {
   ArrowLeft,
   Bell,
@@ -27,7 +26,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { parseSubscribedCookie, SUBSCRIBED_COOKIE_NAME } from "@/lib/cookies";
 import {
   formatChannel,
   formatNation,
@@ -39,9 +37,11 @@ import {
 } from "@/lib/normalize";
 import { getTankBySlug } from "@/lib/queries";
 
-export const dynamic = "force-dynamic";
+// Cache each tank page on Vercel Edge CDN for 5 minutes (ISR)
+export const revalidate = 300;
 
-function formatDateLong(d: Date): string {
+function formatDateLong(dateInput: Date | string): string {
+  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
   return d.toLocaleDateString("en-GB", {
     day: "2-digit",
     month: "short",
@@ -135,12 +135,12 @@ export async function generateMetadata({
     const dateStr = formatDateLong(latest.startsAt);
     const channelStr = formatChannel(latest.channel);
     description = isOnSaleNow
-      ? `${tank.name} (Tier ${tierRoman} ${nationLabel} ${typeLabel}) is ON SALE NOW in World of Tanks EU since ${dateStr} for ${priceInfo.summary} (${channelStr}). View full sale history & get free restock alerts.`
-      : `When was ${tank.name} (Tier ${tierRoman} ${nationLabel} ${typeLabel}) last sold in World of Tanks EU? Last offered on ${dateStr} for ${priceInfo.summary} (${channelStr}). View sale history & get free restock email alerts.`;
+      ? `${tank.name} (Tier ${tierRoman} ${nationLabel} ${typeLabel}) is ON SALE NOW in World of Tanks EU since ${dateStr} for ${priceInfo.summary} (${channelStr}). View full sale history & restock alerts.`
+      : `When was ${tank.name} (Tier ${tierRoman} ${nationLabel} ${typeLabel}) last sold in World of Tanks EU? Last offered on ${dateStr} for ${priceInfo.summary} (${channelStr}). View sale history & restock email alerts.`;
   } else if (tank.priceGold) {
-    description = `Track when ${tank.name} (Tier ${tierRoman} ${nationLabel} ${typeLabel}, base ${tank.priceGold.toLocaleString("en-US")} Gold) goes on sale in World of Tanks EU. Subscribe for a free email alert when it returns.`;
+    description = `Track when ${tank.name} (Tier ${tierRoman} ${nationLabel} ${typeLabel}, base ${tank.priceGold.toLocaleString("en-US")} Gold) goes on sale in World of Tanks EU. Subscribe for email alerts when it returns.`;
   } else {
-    description = `Track when ${tank.name} (Tier ${tierRoman} ${nationLabel} ${typeLabel}) was last sold in World of Tanks EU and subscribe for a free email notification when it returns to the shop.`;
+    description = `Track when ${tank.name} (Tier ${tierRoman} ${nationLabel} ${typeLabel}) was last sold in World of Tanks EU and get an email notification when it returns to the shop.`;
   }
 
   const canonicalPath = `/tank/${data.slug}`;
@@ -173,21 +173,18 @@ export default async function TankDetailPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const [data, cookieStore] = await Promise.all([
-    getTankBySlug(slug),
-    cookies(),
-  ]);
+  const data = await getTankBySlug(slug);
 
   if (!data) {
     notFound();
   }
 
-  const { tank, sales, isOnSaleNow, relatedTanks } = data;
-  const subscribedIds = parseSubscribedCookie(
-    cookieStore.get(SUBSCRIBED_COOKIE_NAME)?.value
-  );
-  const initialSubscribed = subscribedIds.includes(tank.tankId);
+  // Consolidate alias URLs (e.g. /tank/t-34-85-rudy -> /tank/t-34-85-rudy-ussr) for clean SEO canonicals
+  if (slug.trim().toLowerCase() !== data.slug) {
+    permanentRedirect(`/tank/${data.slug}`);
+  }
 
+  const { tank, sales, isOnSaleNow, relatedTanks } = data;
   const tierRoman = TIER_ROMAN[tank.tier] ?? String(tank.tier);
   const nationLabel = formatNation(tank.nation);
   const typeLabel = formatTankType(tank.type);
@@ -203,12 +200,11 @@ export default async function TankDetailPage({
   const siteBaseUrl = getSiteBaseUrl();
   const pageUrl = `${siteBaseUrl}/tank/${data.slug}`;
 
-  // FAQ answers (used for both visible HTML and JSON-LD FAQPage schema)
   const faqWhenAnswer = latestSale
     ? isOnSaleNow
       ? `${tank.name} is currently on sale in World of Tanks EU (${formatChannel(latestSale.channel)}), starting ${formatDateLong(latestSale.startsAt)}${latestSale.endsAt ? ` through ${formatDateLong(latestSale.endsAt)}` : ""}.`
       : `${tank.name} was last recorded on sale in World of Tanks EU on ${formatDateLong(latestSale.startsAt)} (${formatRelativeDays(latestSale.startsAt)}) via ${formatChannel(latestSale.channel)}.`
-    : `No World of Tanks EU sale has been recorded for ${tank.name} in our archive yet. Subscribe above to be emailed the moment it appears.`;
+    : `No World of Tanks EU sale has been recorded for ${tank.name} in our archive yet. Subscribe above to be emailed when it appears.`;
 
   const faqPriceAnswer = latestSale
     ? `On its most recent offer (${formatDateLong(latestSale.startsAt)}), ${tank.name} was listed at ${latestPrice.summary} via ${formatChannel(latestSale.channel)}.${tank.priceGold ? ` Its base Wargaming Encyclopedia gold value is ${tank.priceGold.toLocaleString("en-US")} Gold.` : ""}`
@@ -270,6 +266,8 @@ export default async function TankDetailPage({
     ],
   };
 
+  const safeLatestUrl = sanitizeHttpUrl(latestSale?.sourceUrl);
+
   return (
     <div className="space-y-6">
       <script
@@ -325,7 +323,7 @@ export default async function TankDetailPage({
               {isOnSaleNow && <Badge variant="default">ON SALE NOW</Badge>}
             </div>
             <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
-              {tank.name} — Last Sold Date &amp; Price (WoT EU)
+              {tank.name} Last Sold Date &amp; Price (WoT EU)
             </h1>
             <p className="text-sm text-muted-foreground max-w-2xl">
               {faqWhenAnswer}
@@ -333,10 +331,10 @@ export default async function TankDetailPage({
           </div>
         </div>
 
-        {sanitizeHttpUrl(latestSale?.sourceUrl) && isOnSaleNow && (
+        {safeLatestUrl && isOnSaleNow && (
           <Button asChild className="shrink-0">
             <a
-              href={sanitizeHttpUrl(latestSale?.sourceUrl)!}
+              href={safeLatestUrl}
               target="_blank"
               rel="noopener noreferrer"
             >
@@ -347,7 +345,7 @@ export default async function TankDetailPage({
         )}
       </section>
 
-      {/* 3 KPI cards */}
+      {/* 3 summary cards */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Card className="py-4 gap-1">
           <CardHeader className="pb-0">
@@ -360,7 +358,7 @@ export default async function TankDetailPage({
             <p className="text-xs text-muted-foreground">
               {latestSale
                 ? formatDateLong(latestSale.startsAt)
-                : "Tracking automatically every 2 hours"}
+                : "Checked every 2 hours"}
             </p>
           </CardHeader>
         </Card>
@@ -408,7 +406,6 @@ export default async function TankDetailPage({
         tankId={tank.tankId}
         tankName={tank.name}
         tankTier={tank.tier}
-        initialSubscribed={initialSubscribed}
       />
 
       {/* Full crawlable Sale History table */}
@@ -418,7 +415,7 @@ export default async function TankDetailPage({
             {tank.name} Sale History (EU Server)
           </CardTitle>
           <CardDescription>
-            Complete chronological log of recorded World of Tanks EU offers for{" "}
+            Chronological log of recorded World of Tanks EU offers for{" "}
             {tank.name}.
           </CardDescription>
         </CardHeader>
@@ -505,7 +502,7 @@ export default async function TankDetailPage({
       <Card>
         <CardHeader>
           <CardTitle className="text-lg">
-            Frequently Asked Questions — {tank.name}
+            Frequently Asked Questions ({tank.name})
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4 text-sm">

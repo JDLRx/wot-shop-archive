@@ -1,8 +1,10 @@
 import { eq } from "drizzle-orm";
+import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getDb, isDatabaseConfigured, sales, tanks } from "@/db";
 import { dispatchSaleNotifications } from "@/lib/notifications";
+import { CATALOG_CACHE_TAG } from "@/lib/queries";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
   getClientIp,
@@ -140,6 +142,8 @@ export async function POST(request: Request) {
   if (data.notifySubscribers && created) {
     notifications = await dispatchSaleNotifications(created.id);
   }
+
+  revalidateTag(CATALOG_CACHE_TAG);
 
   return NextResponse.json({
     sale: created,

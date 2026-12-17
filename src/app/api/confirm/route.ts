@@ -1,8 +1,10 @@
+import crypto from "crypto";
 import { and, eq } from "drizzle-orm";
+import { revalidateTag } from "next/cache";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { getDb, isDatabaseConfigured, subscriptions, tanks } from "@/db";
-import { syncTankWatchersCount } from "@/lib/queries";
+import { CATALOG_CACHE_TAG, syncTankWatchersCount } from "@/lib/queries";
 import {
   getSubscribedCookieOptions,
   parseSubscribedCookie,
@@ -35,12 +37,19 @@ export async function GET(request: Request) {
     return NextResponse.redirect(new URL("/?notice=invalid_token", url.origin));
   }
 
+  // Rotate verifyToken on confirmation so old email links cannot be replayed
+  const rotatedVerifyToken = crypto.randomBytes(24).toString("hex");
   await db
     .update(subscriptions)
-    .set({ verified: true, verifiedAt: new Date() })
+    .set({
+      verified: true,
+      verifiedAt: new Date(),
+      verifyToken: rotatedVerifyToken,
+    })
     .where(eq(subscriptions.id, row.sub.id));
 
   await syncTankWatchersCount(row.sub.tankId);
+  revalidateTag(CATALOG_CACHE_TAG);
 
   // Merge existing cookie + all verified tanks for this email so the UI reflects every active alert
   const cookieStore = await cookies();

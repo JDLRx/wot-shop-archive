@@ -83,3 +83,8 @@
       "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   }
 }
+
+.tank-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getTankDetail } from "@/lib/queries";
 
-export const dynamic = "force-dynamic";
+const CDN_CACHE_HEADER = "public, s-maxage=300, stale-while-revalidate=3600";
 
 export async function GET(
   _request: Request,
@@ -19,7 +19,9 @@ export async function GET(
       return NextResponse.json({ error: "Tank not found" }, { status: 404 });
     }
 
-    return NextResponse.json(detail);
+    return NextResponse.json(detail, {
+      headers: { "Cache-Control": CDN_CACHE_HEADER },
+    });
   } catch (err) {
     console.error("GET /api/tanks/[tankId] error:", err);
     return NextResponse.json(

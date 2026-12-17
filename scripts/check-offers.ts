@@ -1,7 +1,15 @@
 import "dotenv/config";
 import { config as loadEnv } from "dotenv";
-import { inArray } from "drizzle-orm";
-import { getDb, processedArticles, sales, syncStatus, tanks } from "../src/db";
+import { and, eq, inArray, lt } from "drizzle-orm";
+import {
+  getDb,
+  processedArticles,
+  rateLimits,
+  sales,
+  subscriptions,
+  syncStatus,
+  tanks,
+} from "../src/db";
 import { verifyOffersWithAi } from "../src/lib/ai-verifier";
 import { dispatchSaleNotifications } from "../src/lib/notifications";
 import {
@@ -13,6 +21,22 @@ import {
 } from "../src/lib/rss-parser";
 
 loadEnv({ path: ".env.local", override: false });
+
+async function pruneStaleRecords(db: ReturnType<typeof getDb>) {
+  const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  await Promise.all([
+    db.delete(rateLimits).where(lt(rateLimits.windowStart, oneDayAgo)),
+    db
+      .delete(subscriptions)
+      .where(
+        and(
+          eq(subscriptions.verified, false),
+          lt(subscriptions.createdAt, sevenDaysAgo)
+        )
+      ),
+  ]);
+}
 
 async function main() {
   const dryRun = process.argv.includes("--dry-run");
@@ -42,20 +66,23 @@ async function main() {
 
   if (unprocessed.length === 0) {
     if (db && !dryRun) {
-      await db
-        .insert(syncStatus)
-        .values({
-          key: "offers_check",
-          lastRunAt: new Date(),
-          summary: "Checked RSS feed; no new articles.",
-        })
-        .onConflictDoUpdate({
-          target: syncStatus.key,
-          set: {
+      await Promise.all([
+        db
+          .insert(syncStatus)
+          .values({
+            key: "offers_check",
             lastRunAt: new Date(),
             summary: "Checked RSS feed; no new articles.",
-          },
-        });
+          })
+          .onConflictDoUpdate({
+            target: syncStatus.key,
+            set: {
+              lastRunAt: new Date(),
+              summary: "Checked RSS feed; no new articles.",
+            },
+          }),
+        pruneStaleRecords(db),
+      ]);
     }
     console.log("Nothing new to process. Done.");
     return;
@@ -229,20 +256,23 @@ async function main() {
   }
 
   if (!dryRun) {
-    await db
-      .insert(syncStatus)
-      .values({
-        key: "offers_check",
-        lastRunAt: new Date(),
-        summary: `Scanned ${unprocessed.length} article(s); recorded ${totalNewSales} new sale(s).`,
-      })
-      .onConflictDoUpdate({
-        target: syncStatus.key,
-        set: {
+    await Promise.all([
+      db
+        .insert(syncStatus)
+        .values({
+          key: "offers_check",
           lastRunAt: new Date(),
           summary: `Scanned ${unprocessed.length} article(s); recorded ${totalNewSales} new sale(s).`,
-        },
-      });
+        })
+        .onConflictDoUpdate({
+          target: syncStatus.key,
+          set: {
+            lastRunAt: new Date(),
+            summary: `Scanned ${unprocessed.length} article(s); recorded ${totalNewSales} new sale(s).`,
+          },
+        }),
+      pruneStaleRecords(db),
+    ]);
   }
 
   console.log(`Finished checking offers. Recorded ${totalNewSales} new sale(s).`);

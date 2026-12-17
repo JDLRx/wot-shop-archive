@@ -1,28 +1,32 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import Link from "next/link";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  Bell,
   Calendar,
-  Check,
   CheckCircle2,
-  Clock,
   ExternalLink,
-  History,
   Search,
 } from "lucide-react";
+import {
+  TankRow,
+  type IndexedTank,
+  type TankPriceDisplay,
+} from "@/components/TankRow";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-} from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -49,6 +53,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  parseSubscribedCookie,
+  SUBSCRIBED_COOKIE_NAME,
+} from "@/lib/cookies";
+import {
   formatChannel,
   formatNation,
   formatRelativeDays,
@@ -64,10 +72,7 @@ import type { DataFreshness, TankWithSaleSummary } from "@/lib/queries";
 interface TankCatalogProps {
   configured: boolean;
   initialTanks: TankWithSaleSummary[];
-  initialSubscribedTankIds: number[];
   freshness: DataFreshness;
-  notice?: string | null;
-  noticeTank?: string | null;
 }
 
 interface TankHistoryEntry {
@@ -82,12 +87,21 @@ interface TankHistoryEntry {
   notes: string | null;
 }
 
-function getPriceDisplay(tank: TankWithSaleSummary): {
-  primary: string | null;
-  unit: string | null;
-  sublabel: string;
-  isBaseEstimate: boolean;
-} {
+type SortField = "lastSold" | "price" | "watchers" | "tier" | "name";
+type SortDir = "asc" | "desc";
+
+const DATE_LONG_FMT = new Intl.DateTimeFormat("en-GB", {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+});
+
+const DATE_SHORT_FMT = new Intl.DateTimeFormat("en-GB", {
+  day: "2-digit",
+  month: "short",
+});
+
+function getPriceDisplay(tank: TankWithSaleSummary): TankPriceDisplay {
   const sale = tank.lastSale;
   const channelLabel = sale ? formatChannel(sale.channel) : null;
 
@@ -128,7 +142,6 @@ function getPriceDisplay(tank: TankWithSaleSummary): {
 
   if (sale?.priceLabel) {
     const trimmed = sale.priceLabel.trim();
-    // Only show actual currency prices in the Price column (not discount/bundle blurbs)
     if (
       trimmed.length <= 26 &&
       /\d/.test(trimmed) &&
@@ -147,7 +160,9 @@ function getPriceDisplay(tank: TankWithSaleSummary): {
     return {
       primary: tank.priceGold.toLocaleString("en-US"),
       unit: "Gold",
-      sublabel: channelLabel ? `${channelLabel} · base gold` : "Base gold value",
+      sublabel: channelLabel
+        ? `${channelLabel} · base gold`
+        : "Base gold value",
       isBaseEstimate: true,
     };
   }
@@ -165,7 +180,6 @@ function getComparablePrice(tank: TankWithSaleSummary): number | null {
   if (sale?.priceAmount && sale.currency) {
     const num = Number(sale.priceAmount);
     if (!Number.isNaN(num) && num > 0) {
-      // Normalize EUR roughly to gold scale only if mixed with gold, or keep numeric value
       if (sale.currency === "EUR") return num * 250;
       return num;
     }
@@ -176,18 +190,24 @@ function getComparablePrice(tank: TankWithSaleSummary): number | null {
   return null;
 }
 
-type SortField = "lastSold" | "price" | "watchers" | "tier" | "name";
-type SortDir = "asc" | "desc";
+function readSubscribedFromBrowser(): number[] {
+  if (typeof document === "undefined") return [];
+  const prefix = `${SUBSCRIBED_COOKIE_NAME}=`;
+  const part = document.cookie
+    .split(";")
+    .map((c) => c.trim())
+    .find((c) => c.startsWith(prefix));
+  if (!part) return [];
+  return parseSubscribedCookie(decodeURIComponent(part.slice(prefix.length)));
+}
 
 export function TankCatalog({
   configured,
   initialTanks,
-  initialSubscribedTankIds,
   freshness,
-  notice,
-  noticeTank,
 }: TankCatalogProps) {
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
   const [tierFilter, setTierFilter] = useState<string>("all");
   const [nationFilter, setNationFilter] = useState<string>("all");
   const [typeFilter, setTypeFilter] = useState<string>("all");
@@ -196,6 +216,70 @@ export function TankCatalog({
   const [onlySubscribed, setOnlySubscribed] = useState(false);
   const [sortField, setSortField] = useState<SortField>("lastSold");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
+
+  // Client-hydrated notice (from /api/confirm or /api/unsubscribe redirect) & subscribed cookie
+  const [notice, setNotice] = useState<string | null>(null);
+  const [noticeTank, setNoticeTank] = useState<string | null>(null);
+  const [subscribedIds, setSubscribedIds] = useState<Set<number>>(
+    () => new Set()
+  );
+  const [pendingIds, setPendingIds] = useState<Set<number>>(() => new Set());
+
+  useEffect(() => {
+    const ids = readSubscribedFromBrowser();
+    if (ids.length > 0) {
+      setSubscribedIds(new Set(ids));
+    }
+    const params = new URLSearchParams(window.location.search);
+    const n = params.get("notice");
+    const t = params.get("tank");
+    if (n) setNotice(n);
+    if (t) setNoticeTank(t);
+  }, []);
+
+  // Precompute normalized search strings, numeric timestamps, prices, and formatted labels once
+  const indexedTanks = useMemo<IndexedTank[]>(() => {
+    return initialTanks.map((tank) => {
+      const startDate = tank.lastSale ? new Date(tank.lastSale.startsAt) : null;
+      const endDate = tank.lastSale?.endsAt
+        ? new Date(tank.lastSale.endsAt)
+        : null;
+
+      return {
+        tank,
+        searchKey: `${tank.name} ${tank.shortName}`.toLowerCase(),
+        lastSoldMs: startDate ? startDate.getTime() : null,
+        comparablePrice: getComparablePrice(tank),
+        price: getPriceDisplay(tank),
+        safeOfferUrl: sanitizeHttpUrl(tank.lastSale?.sourceUrl),
+        lastSoldRelative: startDate ? formatRelativeDays(startDate) : "",
+        lastSoldDateStr: startDate ? DATE_LONG_FMT.format(startDate) : null,
+        activeUntilStr: endDate
+          ? `Until ${DATE_SHORT_FMT.format(endDate)}`
+          : startDate
+            ? `Since ${DATE_SHORT_FMT.format(startDate)}`
+            : null,
+      };
+    });
+  }, [initialTanks]);
+
+  // Subscribe dialog state
+  const [subscribeTank, setSubscribeTank] =
+    useState<TankWithSaleSummary | null>(null);
+  const [email, setEmail] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [subFeedback, setSubFeedback] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  // Sale history dialog state + client cache so re-opening a tank is instant
+  const historyCacheRef = useRef<Map<number, TankHistoryEntry[]>>(new Map());
+  const [historyTank, setHistoryTank] = useState<TankWithSaleSummary | null>(
+    null
+  );
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyRows, setHistoryRows] = useState<TankHistoryEntry[]>([]);
 
   function toggleSort(field: SortField, defaultDir: SortDir) {
     if (sortField === field) {
@@ -217,40 +301,14 @@ export function TankCatalog({
     );
   }
 
-  // Track subscribed (confirmed via cookie) & pending (awaiting inbox click) tank IDs
-  const [subscribedIds, setSubscribedIds] = useState<Set<number>>(
-    () => new Set(initialSubscribedTankIds)
-  );
-  const [pendingIds, setPendingIds] = useState<Set<number>>(() => new Set());
-
-  // Subscribe dialog state
-  const [subscribeTank, setSubscribeTank] =
-    useState<TankWithSaleSummary | null>(null);
-  const [email, setEmail] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [subFeedback, setSubFeedback] = useState<{
-    type: "success" | "error";
-    text: string;
-  } | null>(null);
-
-  // Sale history dialog state
-  const [historyTank, setHistoryTank] = useState<TankWithSaleSummary | null>(
-    null
-  );
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyRows, setHistoryRows] = useState<TankHistoryEntry[]>([]);
-
   const filteredTanks = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const list = initialTanks.filter((t) => {
-      if (
-        q &&
-        !t.name.toLowerCase().includes(q) &&
-        !t.shortName.toLowerCase().includes(q)
-      ) {
-        return false;
-      }
-      if (tierFilter !== "all" && t.tier !== Number(tierFilter)) return false;
+    const q = deferredSearch.trim().toLowerCase();
+    const tierNum = tierFilter === "all" ? null : Number(tierFilter);
+
+    const list = indexedTanks.filter((item) => {
+      const t = item.tank;
+      if (q && !item.searchKey.includes(q)) return false;
+      if (tierNum !== null && t.tier !== tierNum) return false;
       if (nationFilter !== "all" && t.nation !== nationFilter) return false;
       if (typeFilter !== "all" && t.type !== typeFilter) return false;
       if (onlyOnSale && !t.isOnSaleNow) return false;
@@ -259,58 +317,70 @@ export function TankCatalog({
       return true;
     });
 
+    // Skip sorting if already in default server-sorted order
+    if (sortField === "lastSold" && sortDir === "desc") {
+      return list;
+    }
+
     const sorted = [...list];
     const dir = sortDir === "desc" ? -1 : 1;
 
     sorted.sort((a, b) => {
       if (sortField === "name") {
-        return a.name.localeCompare(b.name) * dir;
+        return a.tank.name.localeCompare(b.tank.name) * dir;
       }
 
       if (sortField === "tier") {
-        if (a.tier !== b.tier) return (a.tier - b.tier) * dir;
-        return a.name.localeCompare(b.name);
+        if (a.tank.tier !== b.tank.tier) {
+          return (a.tank.tier - b.tank.tier) * dir;
+        }
+        return a.tank.name.localeCompare(b.tank.name);
       }
 
       if (sortField === "watchers") {
-        if (a.watchersCount !== b.watchersCount) {
-          return (a.watchersCount - b.watchersCount) * dir;
+        if (a.tank.watchersCount !== b.tank.watchersCount) {
+          return (a.tank.watchersCount - b.tank.watchersCount) * dir;
         }
-        return b.tier - a.tier || a.name.localeCompare(b.name);
+        return (
+          b.tank.tier - a.tank.tier || a.tank.name.localeCompare(b.tank.name)
+        );
       }
 
       if (sortField === "price") {
-        const aPrice = getComparablePrice(a);
-        const bPrice = getComparablePrice(b);
-        // Always keep unknown prices at the bottom regardless of asc/desc
+        const aPrice = a.comparablePrice;
+        const bPrice = b.comparablePrice;
         if (aPrice === null && bPrice === null) {
-          return b.tier - a.tier || a.name.localeCompare(b.name);
+          return (
+            b.tank.tier - a.tank.tier || a.tank.name.localeCompare(b.tank.name)
+          );
         }
         if (aPrice === null) return 1;
         if (bPrice === null) return -1;
         if (aPrice !== bPrice) return (aPrice - bPrice) * dir;
-        return b.tier - a.tier || a.name.localeCompare(b.name);
+        return (
+          b.tank.tier - a.tank.tier || a.tank.name.localeCompare(b.tank.name)
+        );
       }
 
-      // sortField === "lastSold"
-      const aTime = a.lastSale ? new Date(a.lastSale.startsAt).getTime() : null;
-      const bTime = b.lastSale ? new Date(b.lastSale.startsAt).getTime() : null;
-      // Always keep "Not recorded yet" tanks at the bottom
+      // sortField === "lastSold" && sortDir === "asc"
+      const aTime = a.lastSoldMs;
+      const bTime = b.lastSoldMs;
       if (aTime === null && bTime === null) {
-        return b.tier - a.tier || a.name.localeCompare(b.name);
+        return (
+          b.tank.tier - a.tank.tier || a.tank.name.localeCompare(b.tank.name)
+        );
       }
       if (aTime === null) return 1;
       if (bTime === null) return -1;
-      if (sortDir === "desc" && a.isOnSaleNow !== b.isOnSaleNow) {
-        return a.isOnSaleNow ? -1 : 1;
-      }
       if (aTime !== bTime) return (aTime - bTime) * dir;
-      return b.tier - a.tier || a.name.localeCompare(b.name);
+      return (
+        b.tank.tier - a.tank.tier || a.tank.name.localeCompare(b.tank.name)
+      );
     });
     return sorted;
   }, [
-    initialTanks,
-    search,
+    indexedTanks,
+    deferredSearch,
     tierFilter,
     nationFilter,
     typeFilter,
@@ -322,20 +392,34 @@ export function TankCatalog({
     sortDir,
   ]);
 
-  async function openHistory(tank: TankWithSaleSummary) {
+  const handleOpenHistory = useCallback(async (tank: TankWithSaleSummary) => {
     setHistoryTank(tank);
+    const cached = historyCacheRef.current.get(tank.tankId);
+    if (cached) {
+      setHistoryRows(cached);
+      setHistoryLoading(false);
+      return;
+    }
+
     setHistoryRows([]);
     setHistoryLoading(true);
     try {
       const res = await fetch(`/api/tanks/${tank.tankId}`);
       if (res.ok) {
         const data = await res.json();
-        setHistoryRows(data.sales ?? []);
+        const rows: TankHistoryEntry[] = data.sales ?? [];
+        historyCacheRef.current.set(tank.tankId, rows);
+        setHistoryRows(rows);
       }
     } finally {
       setHistoryLoading(false);
     }
-  }
+  }, []);
+
+  const handleOpenSubscribe = useCallback((tank: TankWithSaleSummary) => {
+    setSubscribeTank(tank);
+    setSubFeedback(null);
+  }, []);
 
   async function handleSubscribe(e: React.FormEvent) {
     e.preventDefault();
@@ -360,9 +444,7 @@ export function TankCatalog({
           type: "success",
           text: data.message || "Check your inbox to confirm your alert!",
         });
-        if (data.status === "already_subscribed") {
-          setSubscribedIds((prev) => new Set([...prev, subscribeTank.tankId]));
-        } else if (data.status === "verification_sent") {
+        if (data.status === "verification_sent") {
           setPendingIds((prev) => new Set([...prev, subscribeTank.tankId]));
         }
         setEmail("");
@@ -459,10 +541,7 @@ export function TankCatalog({
           {freshness.lastTankSyncAt && (
             <span className="hidden md:inline text-muted-foreground/80">
               · Catalog{" "}
-              {new Date(freshness.lastTankSyncAt).toLocaleDateString("en-GB", {
-                day: "2-digit",
-                month: "short",
-              })}
+              {DATE_SHORT_FMT.format(new Date(freshness.lastTankSyncAt))}
             </span>
           )}
         </div>
@@ -655,7 +734,13 @@ npm run check:offers`}
                   onClick={() => toggleSort("name", "asc")}
                   className="inline-flex items-center gap-1.5 hover:text-foreground text-muted-foreground transition cursor-pointer"
                 >
-                  <span className={sortField === "name" ? "text-foreground font-semibold" : ""}>
+                  <span
+                    className={
+                      sortField === "name"
+                        ? "text-foreground font-semibold"
+                        : ""
+                    }
+                  >
                     Tank
                   </span>
                   {renderSortIcon("name")}
@@ -667,7 +752,13 @@ npm run check:offers`}
                   onClick={() => toggleSort("tier", "desc")}
                   className="inline-flex items-center gap-1.5 hover:text-foreground text-muted-foreground transition cursor-pointer"
                 >
-                  <span className={sortField === "tier" ? "text-foreground font-semibold" : ""}>
+                  <span
+                    className={
+                      sortField === "tier"
+                        ? "text-foreground font-semibold"
+                        : ""
+                    }
+                  >
                     Tier &amp; Nation
                   </span>
                   {renderSortIcon("tier")}
@@ -679,7 +770,13 @@ npm run check:offers`}
                   onClick={() => toggleSort("lastSold", "desc")}
                   className="inline-flex items-center gap-1.5 hover:text-foreground text-muted-foreground transition cursor-pointer"
                 >
-                  <span className={sortField === "lastSold" ? "text-foreground font-semibold" : ""}>
+                  <span
+                    className={
+                      sortField === "lastSold"
+                        ? "text-foreground font-semibold"
+                        : ""
+                    }
+                  >
                     Last Sold
                   </span>
                   {renderSortIcon("lastSold")}
@@ -691,7 +788,13 @@ npm run check:offers`}
                   onClick={() => toggleSort("price", "desc")}
                   className="inline-flex items-center gap-1.5 hover:text-foreground text-muted-foreground transition cursor-pointer"
                 >
-                  <span className={sortField === "price" ? "text-foreground font-semibold" : ""}>
+                  <span
+                    className={
+                      sortField === "price"
+                        ? "text-foreground font-semibold"
+                        : ""
+                    }
+                  >
                     Price &amp; Channel
                   </span>
                   {renderSortIcon("price")}
@@ -703,7 +806,13 @@ npm run check:offers`}
                   onClick={() => toggleSort("watchers", "desc")}
                   className="inline-flex items-center gap-1.5 hover:text-foreground text-muted-foreground transition cursor-pointer"
                 >
-                  <span className={sortField === "watchers" ? "text-foreground font-semibold" : ""}>
+                  <span
+                    className={
+                      sortField === "watchers"
+                        ? "text-foreground font-semibold"
+                        : ""
+                    }
+                  >
                     Alerts
                   </span>
                   {renderSortIcon("watchers")}
@@ -723,233 +832,20 @@ npm run check:offers`}
                 </TableCell>
               </TableRow>
             ) : (
-              filteredTanks.map((tank) => {
-                const price = getPriceDisplay(tank);
-                const isSubscribed = subscribedIds.has(tank.tankId);
-                const isPending = !isSubscribed && pendingIds.has(tank.tankId);
+              filteredTanks.map((item) => {
+                const isSubscribed = subscribedIds.has(item.tank.tankId);
+                const isPending =
+                  !isSubscribed && pendingIds.has(item.tank.tankId);
 
                 return (
-                  <TableRow key={tank.tankId}>
-                    <TableCell className="whitespace-normal min-w-[210px]">
-                      <div className="flex items-center gap-3">
-                        <Link
-                          href={`/tank/${tank.slug}`}
-                          className="shrink-0"
-                          aria-label={`View ${tank.name} sale history`}
-                        >
-                          {tank.bigIcon ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={tank.bigIcon}
-                              alt={tank.name}
-                              width={72}
-                              height={45}
-                              loading="lazy"
-                              className="h-10 w-16 rounded-md border bg-muted/50 object-contain p-0.5 transition hover:border-foreground/40"
-                            />
-                          ) : (
-                            <div className="h-10 w-16 rounded-md border bg-muted/50" />
-                          )}
-                        </Link>
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="font-medium leading-snug text-foreground">
-                            <Link
-                              href={`/tank/${tank.slug}`}
-                              className="hover:underline underline-offset-4"
-                            >
-                              {tank.name}
-                            </Link>
-                          </div>
-                          <div className="text-xs text-muted-foreground">
-                            {formatTankType(tank.type)}
-                          </div>
-                        </div>
-                      </div>
-                    </TableCell>
-
-                    <TableCell className="whitespace-nowrap">
-                      <div className="flex items-center gap-2">
-                        <Badge variant="secondary" className="font-mono">
-                          {TIER_ROMAN[tank.tier] ?? tank.tier}
-                        </Badge>
-                        <span className="text-muted-foreground">
-                          {formatNation(tank.nation)}
-                        </span>
-                      </div>
-                    </TableCell>
-
-                    <TableCell className="whitespace-nowrap">
-                      {tank.isOnSaleNow && tank.lastSale ? (
-                        <div className="space-y-1">
-                          <Badge
-                            variant="default"
-                            className="px-1.5 py-0 text-[10px] leading-4"
-                          >
-                            ON SALE
-                          </Badge>
-                          <div className="text-xs text-muted-foreground">
-                            {tank.lastSale.endsAt
-                              ? `Until ${new Date(
-                                  tank.lastSale.endsAt
-                                ).toLocaleDateString("en-GB", {
-                                  day: "2-digit",
-                                  month: "short",
-                                })}`
-                              : `Since ${new Date(
-                                  tank.lastSale.startsAt
-                                ).toLocaleDateString("en-GB", {
-                                  day: "2-digit",
-                                  month: "short",
-                                })}`}
-                          </div>
-                        </div>
-                      ) : tank.lastSale ? (
-                        <div>
-                          <div className="font-medium text-foreground">
-                            {formatRelativeDays(tank.lastSale.startsAt)}
-                          </div>
-                          <div className="text-xs text-muted-foreground">
-                            {new Date(tank.lastSale.startsAt).toLocaleDateString(
-                              "en-GB",
-                              {
-                                day: "2-digit",
-                                month: "short",
-                                year: "numeric",
-                              }
-                            )}
-                          </div>
-                        </div>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">
-                          Not recorded yet
-                        </span>
-                      )}
-                    </TableCell>
-
-                    <TableCell className="max-w-[200px]">
-                      <div className="space-y-0.5 overflow-hidden">
-                        {price.primary ? (
-                          <div className="flex items-baseline gap-1.5 min-w-0">
-                            <span
-                              title={price.primary}
-                              className={
-                                price.isBaseEstimate
-                                  ? "truncate text-base font-semibold tracking-tight tabular-nums text-foreground/85"
-                                  : "truncate text-lg font-bold tracking-tight tabular-nums text-foreground"
-                              }
-                            >
-                              {price.primary}
-                            </span>
-                            {price.unit && (
-                              <span className="shrink-0 text-xs font-medium text-muted-foreground">
-                                {price.unit}
-                              </span>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-sm font-medium text-muted-foreground">
-                            —
-                          </span>
-                        )}
-                        <div
-                          title={price.sublabel}
-                          className="truncate text-xs text-muted-foreground"
-                        >
-                          {price.sublabel}
-                        </div>
-                      </div>
-                    </TableCell>
-
-                    <TableCell className="whitespace-nowrap">
-                      <span
-                        className={
-                          tank.watchersCount > 0
-                            ? "inline-flex items-center gap-1.5 text-sm font-semibold tabular-nums text-foreground"
-                            : "inline-flex items-center gap-1.5 text-sm tabular-nums text-muted-foreground/60"
-                        }
-                        title={`${tank.watchersCount} active alert subscriber(s)`}
-                      >
-                        <Bell className="h-3.5 w-3.5" />
-                        {tank.watchersCount}
-                      </span>
-                    </TableCell>
-
-                    <TableCell className="text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
-                        {sanitizeHttpUrl(tank.lastSale?.sourceUrl) && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="px-2"
-                            asChild
-                          >
-                            <a
-                              href={sanitizeHttpUrl(tank.lastSale?.sourceUrl)!}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title="Open official WoT EU offer"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" />
-                              <span className="hidden xl:inline">Offer</span>
-                            </a>
-                          </Button>
-                        )}
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="px-2.5"
-                          onClick={() => openHistory(tank)}
-                        >
-                          <History className="h-3.5 w-3.5" />
-                          History
-                          {tank.saleCount > 0 ? ` (${tank.saleCount})` : ""}
-                        </Button>
-                        {isSubscribed ? (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            className="px-2.5"
-                            onClick={() => {
-                              setSubscribeTank(tank);
-                              setSubFeedback(null);
-                            }}
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                            Subscribed
-                          </Button>
-                        ) : isPending ? (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="px-2.5"
-                            onClick={() => {
-                              setSubscribeTank(tank);
-                              setSubFeedback(null);
-                            }}
-                          >
-                            <Clock className="h-3.5 w-3.5" />
-                            Pending
-                          </Button>
-                        ) : (
-                          <Button
-                            type="button"
-                            size="sm"
-                            className="px-2.5"
-                            onClick={() => {
-                              setSubscribeTank(tank);
-                              setSubFeedback(null);
-                            }}
-                          >
-                            <Bell className="h-3.5 w-3.5" />
-                            Notify Me
-                          </Button>
-                        )}
-                      </div>
-                    </TableCell>
-                  </TableRow>
+                  <TankRow
+                    key={item.tank.tankId}
+                    item={item}
+                    isSubscribed={isSubscribed}
+                    isPending={isPending}
+                    onOpenHistory={handleOpenHistory}
+                    onOpenSubscribe={handleOpenSubscribe}
+                  />
                 );
               })
             )}
@@ -1080,17 +976,9 @@ npm run check:offers`}
                     </div>
                     <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                       <Calendar className="h-3.5 w-3.5" />
-                      {new Date(row.startsAt).toLocaleDateString("en-GB", {
-                        day: "2-digit",
-                        month: "short",
-                        year: "numeric",
-                      })}
+                      {DATE_LONG_FMT.format(new Date(row.startsAt))}
                       {row.endsAt
-                        ? ` – ${new Date(row.endsAt).toLocaleDateString("en-GB", {
-                            day: "2-digit",
-                            month: "short",
-                            year: "numeric",
-                          })}`
+                        ? ` – ${DATE_LONG_FMT.format(new Date(row.endsAt))}`
                         : ""}
                     </span>
                   </div>

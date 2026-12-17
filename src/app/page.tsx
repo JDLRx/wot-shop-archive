@@ -1,30 +1,37 @@
-import { cookies } from "next/headers";
 import { TankCatalog } from "@/components/TankCatalog";
-import { parseSubscribedCookie, SUBSCRIBED_COOKIE_NAME } from "@/lib/cookies";
+import { getSiteBaseUrl } from "@/lib/normalize";
 import { getTanksWithSales } from "@/lib/queries";
 
-export const dynamic = "force-dynamic";
+// Cache rendered HTML on Vercel Edge CDN for 5 minutes (revalidated on demand after writes)
+export const revalidate = 300;
 
-export default async function HomePage({
-  searchParams,
-}: {
-  searchParams: Promise<{ notice?: string; tank?: string }>;
-}) {
-  const [{ configured, tanks, freshness }, params, cookieStore] =
-    await Promise.all([getTanksWithSales(), searchParams, cookies()]);
+export default async function HomePage() {
+  const { configured, tanks, freshness } = await getTanksWithSales();
+  const siteBaseUrl = getSiteBaseUrl();
 
-  const initialSubscribedTankIds = parseSubscribedCookie(
-    cookieStore.get(SUBSCRIBED_COOKIE_NAME)?.value
-  );
+  const websiteJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: "WoTAlerts",
+    alternateName: "WoT EU Tank Sales Tracker",
+    url: siteBaseUrl,
+    description:
+      "World of Tanks EU premium tank sale history, prices, and email notifications when a tank comes back to the shop.",
+  };
 
   return (
-    <TankCatalog
-      configured={configured}
-      initialTanks={tanks}
-      initialSubscribedTankIds={initialSubscribedTankIds}
-      freshness={freshness}
-      notice={params.notice ?? null}
-      noticeTank={params.tank ?? null}
-    />
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(websiteJsonLd).replace(/</g, "\\u003c"),
+        }}
+      />
+      <TankCatalog
+        configured={configured}
+        initialTanks={tanks}
+        freshness={freshness}
+      />
+    </>
   );
 }
