@@ -221,6 +221,40 @@ export default async function TankDetailPage({
 
   const faqNotifyAnswer = `Enter your email in the restock alert form on this page and click the confirmation link in your inbox. WoTAlerts checks official World of Tanks EU offers every 2 hours and emails you automatically when ${tank.name} returns.`;
 
+  const eurPriceNum =
+    latestSale?.currency === "EUR" && latestSale.priceAmount
+      ? Number(latestSale.priceAmount)
+      : null;
+  const hasValidEurOffer =
+    eurPriceNum !== null && !Number.isNaN(eurPriceNum) && eurPriceNum > 0;
+
+  const productSchema = hasValidEurOffer
+    ? {
+        "@type": "Product",
+        name: `${tank.name} (Tier ${tierRoman} ${nationLabel} ${typeLabel})`,
+        description: faqWhenAnswer,
+        image: tank.bigIcon || undefined,
+        category: `World of Tanks EU Tier ${tierRoman} ${typeLabel}`,
+        brand: {
+          "@type": "Brand",
+          name: "World of Tanks",
+        },
+        offers: {
+          "@type": "Offer",
+          url: pageUrl,
+          price: eurPriceNum.toFixed(2),
+          priceCurrency: "EUR",
+          availability: isOnSaleNow
+            ? "https://schema.org/InStock"
+            : "https://schema.org/OutOfStock",
+          validFrom: latestSale!.startsAt,
+          ...(latestSale!.endsAt
+            ? { priceValidUntil: latestSale!.endsAt.slice(0, 10) }
+            : {}),
+        },
+      }
+    : null;
+
   const jsonLd = {
     "@context": "https://schema.org",
     "@graph": [
@@ -241,6 +275,7 @@ export default async function TankDetailPage({
           },
         ],
       },
+      ...(productSchema ? [productSchema] : []),
       {
         "@type": "FAQPage",
         mainEntity: [
