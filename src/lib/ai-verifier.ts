@@ -26,8 +26,14 @@ const ConfirmedOfferSchema = z.object({
     .transform((s) => {
       if (!s) return null;
       const trimmed = s.trim();
-      // Only allow short, actual numeric price labels (e.g. "€39.99", "10,300 Gold")
-      if (trimmed.length > 28 || !/\d/.test(trimmed)) return null;
+      // Only allow short, actual currency price labels (e.g. "€39.99", "10,300 Gold", "8,000 Bonds")
+      if (
+        trimmed.length > 26 ||
+        !/\d/.test(trimmed) ||
+        !/(€|\bEUR\b|\bGold\b|\bBonds\b)/i.test(trimmed)
+      ) {
+        return null;
+      }
       return trimmed;
     }),
   notes: z

@@ -128,8 +128,12 @@ function getPriceDisplay(tank: TankWithSaleSummary): {
 
   if (sale?.priceLabel) {
     const trimmed = sale.priceLabel.trim();
-    // Ignore verbose prose labels in the compact table column; full details stay in History/tank page
-    if (trimmed.length <= 26 && /\d/.test(trimmed)) {
+    // Only show actual currency prices in the Price column (not discount/bundle blurbs)
+    if (
+      trimmed.length <= 26 &&
+      /\d/.test(trimmed) &&
+      /(€|\bEUR\b|\bGold\b|\bBonds\b)/i.test(trimmed)
+    ) {
       return {
         primary: trimmed,
         unit: null,
