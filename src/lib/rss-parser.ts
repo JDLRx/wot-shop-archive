@@ -317,29 +317,38 @@ function uniqueStrings(arr: string[]): string[] {
   return out;
 }
 
-/**
- * Cross-match parsed article tokens against the master tank list from Wargaming API.
- * Only premium/gift tanks (or tanks explicitly featured in headings/og:description) are returned.
- */
-export function matchCandidateTanks(
-  article: ParsedOfferArticle,
-  masterTanks: Pick<
-    Tank,
-    | "tankId"
-    | "name"
-    | "shortName"
-    | "normalizedName"
-    | "tier"
-    | "nation"
-    | "type"
-    | "isPremium"
-    | "isGift"
-    | "priceGold"
-  >[]
-): CandidateTankMatch[] {
-  // Build fast lookup maps
-  const byNormName = new Map<string, (typeof masterTanks)[number]>();
-  const byNormShort = new Map<string, (typeof masterTanks)[number]>();
+type MasterTankCandidate = Pick<
+  Tank,
+  | "tankId"
+  | "name"
+  | "shortName"
+  | "normalizedName"
+  | "tier"
+  | "nation"
+  | "type"
+  | "isPremium"
+  | "isGift"
+  | "priceGold"
+>;
+
+interface TankMatcherIndex {
+  byNormName: Map<string, MasterTankCandidate>;
+  byNormShort: Map<string, MasterTankCandidate>;
+  premiumPatterns: { tank: MasterTankCandidate; pattern: RegExp }[];
+}
+
+// Cache lookup maps and precompiled regexes per masterTanks array across articles in a run
+const matcherIndexCache = new WeakMap<object, TankMatcherIndex>();
+
+function getTankMatcherIndex(
+  masterTanks: MasterTankCandidate[]
+): TankMatcherIndex {
+  const cached = matcherIndexCache.get(masterTanks);
+  if (cached) return cached;
+
+  const byNormName = new Map<string, MasterTankCandidate>();
+  const byNormShort = new Map<string, MasterTankCandidate>();
+  const premiumPatterns: { tank: MasterTankCandidate; pattern: RegExp }[] = [];
 
   for (const tank of masterTanks) {
     // Prefer premium/gift when two tanks share a normalized name
@@ -352,12 +361,37 @@ export function matchCandidateTanks(
     if (normShort.length >= 4 && !byNormShort.has(normShort)) {
       byNormShort.set(normShort, tank);
     }
+
+    if ((tank.isPremium || tank.isGift) && tank.normalizedName.length >= 3) {
+      premiumPatterns.push({
+        tank,
+        pattern: new RegExp(
+          `(?:^|[^a-z0-9])${escapeRegExp(tank.normalizedName)}(?:$|[^a-z0-9])`
+        ),
+      });
+    }
   }
+
+  const index: TankMatcherIndex = { byNormName, byNormShort, premiumPatterns };
+  matcherIndexCache.set(masterTanks, index);
+  return index;
+}
+
+/**
+ * Cross-match parsed article tokens against the master tank list from Wargaming API.
+ * Only premium/gift tanks (or tanks explicitly featured in headings/og:description) are returned.
+ */
+export function matchCandidateTanks(
+  article: ParsedOfferArticle,
+  masterTanks: MasterTankCandidate[]
+): CandidateTankMatch[] {
+  const { byNormName, byNormShort, premiumPatterns } =
+    getTankMatcherIndex(masterTanks);
 
   const matched = new Map<number, CandidateTankMatch>();
 
   const recordMatch = (
-    tank: (typeof masterTanks)[number],
+    tank: MasterTankCandidate,
     where: CandidateTankMatch["matchedIn"][number]
   ) => {
     const existing = matched.get(tank.tankId);
@@ -403,14 +437,7 @@ export function matchCandidateTanks(
   const normHeadings = article.sectionHeadings.map(normalizeTankName);
   const normOg = normalizeTankName(`${article.title} ${article.ogDescription}`);
 
-  for (const tank of masterTanks) {
-    if (!tank.isPremium && !tank.isGift) continue;
-    if (tank.normalizedName.length < 3) continue;
-
-    const pattern = new RegExp(
-      `(?:^|[^a-z0-9])${escapeRegExp(tank.normalizedName)}(?:$|[^a-z0-9])`
-    );
-
+  for (const { tank, pattern } of premiumPatterns) {
     if (pattern.test(normOg)) {
       recordMatch(tank, "og_description");
     }

@@ -43,20 +43,37 @@ export async function dispatchSaleNotifications(
 
   const { sale, tank } = saleRow;
 
-  const subs = await db
-    .select()
-    .from(subscriptions)
-    .where(
-      and(
-        eq(subscriptions.tankId, sale.tankId),
-        eq(subscriptions.verified, true)
-      )
-    );
+  // Fetch subscribers and existing delivery logs in parallel
+  const [subs, existingLogs] = await Promise.all([
+    db
+      .select()
+      .from(subscriptions)
+      .where(
+        and(
+          eq(subscriptions.tankId, sale.tankId),
+          eq(subscriptions.verified, true)
+        )
+      ),
+    db
+      .select({ subscriptionId: notificationLogs.subscriptionId })
+      .from(notificationLogs)
+      .where(eq(notificationLogs.saleId, sale.id)),
+  ]);
 
-  const existingLogs = await db
-    .select({ subscriptionId: notificationLogs.subscriptionId })
-    .from(notificationLogs)
-    .where(eq(notificationLogs.saleId, sale.id));
+  if (subs.length === 0) {
+    await db
+      .update(sales)
+      .set({ notifiedAt: new Date() })
+      .where(eq(sales.id, sale.id));
+    return {
+      saleId: sale.id,
+      tankName: tank.name,
+      attempted: 0,
+      sent: 0,
+      skippedAlreadySent: 0,
+      errors: 0,
+    };
+  }
 
   const alreadySentIds = new Set(existingLogs.map((l) => l.subscriptionId));
 

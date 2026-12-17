@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { sanitizeHttpUrl } from "@/lib/normalize";
-import { verifyAdminSecret } from "@/lib/security";
+import {
+  canonicalizeEmailForRateLimit,
+  getClientIp,
+  verifyAdminSecret,
+} from "@/lib/security";
 
 describe("security helpers", () => {
   const origSecret = process.env.ADMIN_SECRET;
@@ -41,5 +45,37 @@ describe("security helpers", () => {
       headers: { "x-admin-secret": "wrong" },
     });
     expect(verifyAdminSecret(wrongReq)).toBe(false);
+  });
+
+  it("canonicalizes Gmail dot and plus-alias tricks for rate limiting", () => {
+    expect(canonicalizeEmailForRateLimit("User.Name+spam1@Gmail.com")).toBe(
+      "username@gmail.com"
+    );
+    expect(canonicalizeEmailForRateLimit("u.s.e.r+test@googlemail.com")).toBe(
+      "user@gmail.com"
+    );
+    // Non-Gmail domains keep dots and local tags intact
+    expect(canonicalizeEmailForRateLimit("First.Last+tag@example.org")).toBe(
+      "first.last+tag@example.org"
+    );
+  });
+
+  it("prefers Vercel's non-spoofable edge IP header over x-forwarded-for", () => {
+    const req = new Request("http://localhost/api/subscribe", {
+      headers: {
+        "x-forwarded-for": "1.2.3.4",
+        "x-real-ip": "5.6.7.8",
+        "x-vercel-forwarded-for": "203.0.113.10, 10.0.0.1",
+      },
+    });
+    expect(getClientIp(req)).toBe("203.0.113.10");
+
+    const fallbackReq = new Request("http://localhost/api/subscribe", {
+      headers: { "x-forwarded-for": "198.51.100.42, 10.0.0.1" },
+    });
+    expect(getClientIp(fallbackReq)).toBe("198.51.100.42");
+
+    const emptyReq = new Request("http://localhost/api/subscribe");
+    expect(getClientIp(emptyReq)).toBe("unknown");
   });
 });

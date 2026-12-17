@@ -14,6 +14,7 @@ const WG_FIELDS = [
   "price_gold",
   "images",
 ].join(",");
+const WG_CONCURRENCY = 4; // Safely below Wargaming's 10 req/s Mobile rate limit
 
 interface WgVehicleRaw {
   tank_id: number;
@@ -50,77 +51,99 @@ interface WgApiResponse {
   };
 }
 
+async function fetchVehiclesPage(
+  applicationId: string,
+  pageNo: number
+): Promise<WgApiResponse> {
+  const params = new URLSearchParams({
+    application_id: applicationId,
+    language: "en",
+    limit: "100",
+    page_no: String(pageNo),
+    fields: WG_FIELDS,
+  });
+
+  const res = await fetch(`${WG_API_BASE}?${params.toString()}`, {
+    headers: {
+      Accept: "application/json",
+    },
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    throw new Error(`Wargaming API HTTP error ${res.status} on page ${pageNo}`);
+  }
+
+  const json = (await res.json()) as WgApiResponse;
+  if (json.status !== "ok" || !json.data) {
+    const errMsg = json.error
+      ? `${json.error.code} ${json.error.message} (${json.error.value ?? ""})`
+      : "Unknown Wargaming API error";
+    throw new Error(`Wargaming API error on page ${pageNo}: ${errMsg}`);
+  }
+
+  return json;
+}
+
+function mapVehicles(data: Record<string, WgVehicleRaw>, now: Date): NewTank[] {
+  const mapped: NewTank[] = [];
+  for (const raw of Object.values(data)) {
+    if (!raw || typeof raw.tank_id !== "number" || !raw.name) continue;
+    mapped.push({
+      tankId: raw.tank_id,
+      name: raw.name.trim(),
+      shortName: (raw.short_name ?? raw.name).trim(),
+      normalizedName: normalizeTankName(raw.name),
+      tier: raw.tier ?? 1,
+      nation: raw.nation ?? "unknown",
+      type: raw.type ?? "unknown",
+      isPremium: Boolean(raw.is_premium),
+      isGift: Boolean(raw.is_gift),
+      priceGold:
+        typeof raw.price_gold === "number" && raw.price_gold > 0
+          ? raw.price_gold
+          : null,
+      bigIcon: normalizeHttpsUrl(raw.images?.big_icon),
+      contourIcon: normalizeHttpsUrl(raw.images?.contour_icon),
+      updatedAt: now,
+    });
+  }
+  return mapped;
+}
+
 export async function fetchAllWargamingTanks(
   applicationId: string
 ): Promise<NewTank[]> {
-  if (!applicationId || !applicationId.trim()) {
+  const trimmedId = applicationId?.trim();
+  if (!trimmedId) {
     throw new Error(
       "WG_APPLICATION_ID is required. Register a free Mobile/Standalone app at https://developers.wargaming.net/."
     );
   }
 
-  const results: NewTank[] = [];
-  let pageNo = 1;
-  let pageTotal = 1;
+  const now = new Date();
+  const firstPage = await fetchVehiclesPage(trimmedId, 1);
+  const results: NewTank[] = mapVehicles(firstPage.data ?? {}, now);
 
-  while (pageNo <= pageTotal) {
-    const params = new URLSearchParams({
-      application_id: applicationId.trim(),
-      language: "en",
-      limit: "100",
-      page_no: String(pageNo),
-      fields: WG_FIELDS,
-    });
+  const pageTotal = firstPage.meta?.page_total ?? 1;
+  if (pageTotal <= 1) {
+    return results;
+  }
 
-    const res = await fetch(`${WG_API_BASE}?${params.toString()}`, {
-      headers: {
-        Accept: "application/json",
-      },
-      cache: "no-store",
-    });
+  // Fetch remaining pages in bounded parallel batches
+  const remainingPages = Array.from(
+    { length: pageTotal - 1 },
+    (_, idx) => idx + 2
+  );
 
-    if (!res.ok) {
-      throw new Error(
-        `Wargaming API HTTP error ${res.status} on page ${pageNo}`
-      );
+  for (let i = 0; i < remainingPages.length; i += WG_CONCURRENCY) {
+    const batch = remainingPages.slice(i, i + WG_CONCURRENCY);
+    const responses = await Promise.all(
+      batch.map((pageNo) => fetchVehiclesPage(trimmedId, pageNo))
+    );
+    for (const resp of responses) {
+      results.push(...mapVehicles(resp.data ?? {}, now));
     }
-
-    const json = (await res.json()) as WgApiResponse;
-    if (json.status !== "ok" || !json.data) {
-      const errMsg = json.error
-        ? `${json.error.code} ${json.error.message} (${json.error.value ?? ""})`
-        : "Unknown Wargaming API error";
-      throw new Error(`Wargaming API error on page ${pageNo}: ${errMsg}`);
-    }
-
-    if (json.meta?.page_total) {
-      pageTotal = json.meta.page_total;
-    }
-
-    const now = new Date();
-    for (const raw of Object.values(json.data)) {
-      if (!raw || typeof raw.tank_id !== "number" || !raw.name) continue;
-      results.push({
-        tankId: raw.tank_id,
-        name: raw.name.trim(),
-        shortName: (raw.short_name ?? raw.name).trim(),
-        normalizedName: normalizeTankName(raw.name),
-        tier: raw.tier ?? 1,
-        nation: raw.nation ?? "unknown",
-        type: raw.type ?? "unknown",
-        isPremium: Boolean(raw.is_premium),
-        isGift: Boolean(raw.is_gift),
-        priceGold:
-          typeof raw.price_gold === "number" && raw.price_gold > 0
-            ? raw.price_gold
-            : null,
-        bigIcon: normalizeHttpsUrl(raw.images?.big_icon),
-        contourIcon: normalizeHttpsUrl(raw.images?.contour_icon),
-        updatedAt: now,
-      });
-    }
-
-    pageNo++;
   }
 
   return results;

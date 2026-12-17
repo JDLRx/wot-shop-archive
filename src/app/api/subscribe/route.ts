@@ -5,7 +5,11 @@ import { z } from "zod";
 import { getDb, isDatabaseConfigured, subscriptions, tanks } from "@/db";
 import { isEmailConfigured, sendVerificationEmail } from "@/lib/email";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { getClientIp, hashIdentifier } from "@/lib/security";
+import {
+  canonicalizeEmailForRateLimit,
+  getClientIp,
+  hashIdentifier,
+} from "@/lib/security";
 
 const SubscribeSchema = z.object({
   email: z.string().trim().email("Please enter a valid email address").max(254),
@@ -59,8 +63,11 @@ export async function POST(request: Request) {
   const { tankId } = parsed.data;
   const db = getDb();
 
-  // Per-email rate limit (10 attempts per hour) to prevent inbox bombing
-  const emailKey = hashIdentifier("sub:email", email);
+  // Per-email rate limit (10 attempts per hour) canonicalized to block Gmail +alias/dot flooding
+  const emailKey = hashIdentifier(
+    "sub:email",
+    canonicalizeEmailForRateLimit(email)
+  );
   const emailLimit = await checkRateLimit({
     key: emailKey,
     maxRequests: 10,

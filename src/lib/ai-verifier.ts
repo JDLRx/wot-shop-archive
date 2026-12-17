@@ -58,6 +58,25 @@ export interface VerificationResult {
   extractor: "gemini" | "heuristic";
 }
 
+let cachedAiClient: GoogleGenAI | null = null;
+let cachedAiKey: string | null = null;
+
+function getAiClient(apiKey: string): GoogleGenAI {
+  if (cachedAiClient && cachedAiKey === apiKey) {
+    return cachedAiClient;
+  }
+  cachedAiClient = new GoogleGenAI({ apiKey });
+  cachedAiKey = apiKey;
+  return cachedAiClient;
+}
+
+function isTransientGeminiError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return /\b(503|UNAVAILABLE|overloaded|temporarily unavailable|ECONNRESET|ETIMEDOUT)\b/i.test(
+    message
+  );
+}
+
 /**
  * Option 2: Use Gemini with strict JSON structured output to confirm which
  * candidate tanks are ACTUALLY being sold (filtering out 2D/3D styles,
@@ -84,7 +103,7 @@ export async function verifyOffersWithAi(
   }
 
   try {
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = getAiClient(apiKey);
     const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
 
     const candidateSummary = candidates.slice(0, 40).map((c) => ({
@@ -118,7 +137,7 @@ export async function verifyOffersWithAi(
       article.cleanBodyText.slice(0, 7500),
     ].join("\n");
 
-    const response = await ai.models.generateContent({
+    const generateParams = {
       model,
       contents: prompt,
       config: {
@@ -162,7 +181,17 @@ export async function verifyOffersWithAi(
           required: ["isTankSale", "summary", "offers"],
         },
       },
-    });
+    };
+
+    // Retry once on transient Gemini 503/UNAVAILABLE spikes before falling back
+    let response;
+    try {
+      response = await ai.models.generateContent(generateParams);
+    } catch (firstErr) {
+      if (!isTransientGeminiError(firstErr)) throw firstErr;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      response = await ai.models.generateContent(generateParams);
+    }
 
     const rawText = response.text;
     if (!rawText) {

@@ -35,10 +35,17 @@ import {
   sanitizeHttpUrl,
   TIER_ROMAN,
 } from "@/lib/normalize";
-import { getTankBySlug } from "@/lib/queries";
+import { getTankBySlug, getTopTankSlugs } from "@/lib/queries";
 
 // Cache each tank page on Vercel Edge CDN for 5 minutes (ISR)
 export const revalidate = 300;
+// Pre-render the 50 most active/recent tanks at build time; render all other slugs on-demand via ISR
+export const dynamicParams = true;
+
+export async function generateStaticParams(): Promise<{ slug: string }[]> {
+  const slugs = await getTopTankSlugs(50);
+  return slugs.map((slug) => ({ slug }));
+}
 
 function formatDateLong(dateInput: Date | string): string {
   const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;

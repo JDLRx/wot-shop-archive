@@ -103,6 +103,13 @@ export interface SitemapTankEntry {
   lastModified: string;
 }
 
+function toIsoString(value: string | Date | null | undefined): string | null {
+  if (!value) return null;
+  if (value instanceof Date) return value.toISOString();
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toISOString();
+}
+
 function isSaleActiveNow(
   startsAt: Date,
   endsAt: Date | null,
@@ -190,61 +197,83 @@ async function fetchTanksWithSalesUncached(includeTechTree: boolean): Promise<{
         .where(or(eq(tanks.isPremium, true), eq(tanks.isGift, true)))
         .orderBy(desc(tanks.tier), tanks.name);
 
-  // Select only compact fields needed for the catalog summary (drops notes, sourceTitle, etc.)
-  const salesQuery = db
-    .select({
-      id: sales.id,
-      tankId: sales.tankId,
-      channel: sales.channel,
-      priceLabel: sales.priceLabel,
-      priceAmount: sales.priceAmount,
-      currency: sales.currency,
-      startsAt: sales.startsAt,
-      endsAt: sales.endsAt,
-      sourceUrl: sales.sourceUrl,
-    })
-    .from(sales)
-    .orderBy(desc(sales.startsAt), desc(sales.id));
+  // Aggregate sales directly in Postgres so Neon returns at most 1 summary row per tank
+  // instead of transferring the entire historical sales table over the network.
+  const saleSummariesQuery = db.execute(sql`
+    WITH stats AS (
+      SELECT
+        tank_id,
+        COUNT(*)::int AS sale_count,
+        BOOL_OR(
+          starts_at <= NOW()
+          AND NOW() <= COALESCE(ends_at, starts_at + interval '7 days')
+        ) AS is_on_sale_now
+      FROM sales
+      GROUP BY tank_id
+    ),
+    latest AS (
+      SELECT DISTINCT ON (tank_id)
+        id,
+        tank_id,
+        channel,
+        price_label,
+        price_amount,
+        currency,
+        starts_at,
+        ends_at,
+        source_url
+      FROM sales
+      ORDER BY tank_id, starts_at DESC, id DESC
+    )
+    SELECT
+      l.id,
+      l.tank_id,
+      l.channel,
+      l.price_label,
+      l.price_amount,
+      l.currency,
+      l.starts_at,
+      l.ends_at,
+      l.source_url,
+      s.sale_count,
+      s.is_on_sale_now
+    FROM latest l
+    JOIN stats s ON s.tank_id = l.tank_id
+  `);
 
   const statusQuery = db.select().from(syncStatus).catch(() => []);
 
-  const [tankRows, saleRows, statusRows] = await Promise.all([
+  const [tankRows, saleSummariesResult, statusRows] = await Promise.all([
     tanksQuery,
-    salesQuery,
+    saleSummariesQuery,
     statusQuery,
   ]);
 
-  // Single pass over sales to compute latest sale, active flag, and count per tank
-  const now = Date.now();
-  const saleStatsByTank = new Map<
-    number,
-    {
-      latest: (typeof saleRows)[number];
-      isOnSaleNow: boolean;
-      count: number;
-    }
-  >();
+  interface SaleSummaryRow {
+    id: number | string;
+    tank_id: number | string;
+    channel: string;
+    price_label: string | null;
+    price_amount: string | null;
+    currency: string | null;
+    starts_at: string | Date;
+    ends_at: string | Date | null;
+    source_url: string | null;
+    sale_count: number | string;
+    is_on_sale_now: boolean;
+  }
 
-  for (const s of saleRows) {
-    const active = isSaleActiveNow(s.startsAt, s.endsAt, now);
-    const existing = saleStatsByTank.get(s.tankId);
-    if (!existing) {
-      saleStatsByTank.set(s.tankId, {
-        latest: s,
-        isOnSaleNow: active,
-        count: 1,
-      });
-    } else {
-      existing.count++;
-      if (active) existing.isOnSaleNow = true;
-    }
+  const saleStatsByTank = new Map<number, SaleSummaryRow>();
+  for (const rawRow of saleSummariesResult.rows) {
+    const row = rawRow as unknown as SaleSummaryRow;
+    saleStatsByTank.set(Number(row.tank_id), row);
   }
 
   const slugMap = buildTankSlugMap(tankRows);
 
   const combined: TankWithSaleSummary[] = tankRows.map((t) => {
     const stat = saleStatsByTank.get(t.tankId);
-    const latest = stat?.latest ?? null;
+    const startsAtIso = stat ? toIsoString(stat.starts_at) : null;
 
     return {
       tankId: t.tankId,
@@ -257,20 +286,21 @@ async function fetchTanksWithSalesUncached(includeTechTree: boolean): Promise<{
       priceGold: t.priceGold,
       bigIcon: t.bigIcon,
       watchersCount: t.watchersCount,
-      lastSale: latest
-        ? {
-            id: latest.id,
-            channel: latest.channel,
-            priceLabel: latest.priceLabel,
-            priceAmount: latest.priceAmount,
-            currency: latest.currency,
-            startsAt: latest.startsAt.toISOString(),
-            endsAt: latest.endsAt ? latest.endsAt.toISOString() : null,
-            sourceUrl: latest.sourceUrl,
-          }
-        : null,
-      isOnSaleNow: stat?.isOnSaleNow ?? false,
-      saleCount: stat?.count ?? 0,
+      lastSale:
+        stat && startsAtIso
+          ? {
+              id: Number(stat.id),
+              channel: stat.channel,
+              priceLabel: stat.price_label,
+              priceAmount: stat.price_amount,
+              currency: stat.currency,
+              startsAt: startsAtIso,
+              endsAt: toIsoString(stat.ends_at),
+              sourceUrl: stat.source_url,
+            }
+          : null,
+      isOnSaleNow: Boolean(stat?.is_on_sale_now),
+      saleCount: stat ? Number(stat.sale_count) : 0,
     };
   });
 
@@ -406,12 +436,23 @@ export const getTankDetail = cache(async (tankId: number) => {
   return getCachedTankDetail(tankId);
 });
 
-async function fetchTankBySlugUncached(
-  rawSlug: string
-): Promise<TankPageData | null> {
-  if (!isDatabaseConfigured()) return null;
-  const normalizedSlug = rawSlug.trim().toLowerCase();
-  if (!normalizedSlug) return null;
+interface CachedPremiumTankIndex {
+  tanks: SerializedTank[];
+  /** Plain JSON maps so unstable_cache serializes cleanly without losing Map entries */
+  slugByTankId: Record<string, string>;
+  indexBySlug: Record<string, number>;
+  indexByBaseSlug: Record<string, number>;
+}
+
+async function fetchPremiumTankIndexUncached(): Promise<CachedPremiumTankIndex> {
+  if (!isDatabaseConfigured()) {
+    return {
+      tanks: [],
+      slugByTankId: {},
+      indexBySlug: {},
+      indexByBaseSlug: {},
+    };
+  }
 
   const db = getDb();
   const premiumTanks = await db
@@ -433,20 +474,63 @@ async function fetchTankBySlugUncached(
     .orderBy(asc(tanks.tankId));
 
   const slugMap = buildTankSlugMap(premiumTanks);
+  const slugByTankId: Record<string, string> = {};
+  const indexBySlug: Record<string, number> = {};
+  const indexByBaseSlug: Record<string, number> = {};
 
-  let matched: SerializedTank | undefined = premiumTanks.find(
-    (t) => slugMap.get(t.tankId) === normalizedSlug
-  );
+  for (let i = 0; i < premiumTanks.length; i++) {
+    const tank = premiumTanks[i];
+    const canonicalSlug = slugMap.get(tank.tankId) ?? slugifyTankName(tank.name);
+    slugByTankId[String(tank.tankId)] = canonicalSlug;
+    indexBySlug[canonicalSlug] = i;
 
-  // Fallback: bare base slug match (e.g. /tank/t-34-85-rudy -> first matching tank)
-  if (!matched) {
-    matched = premiumTanks.find(
-      (t) => slugifyTankName(t.name) === normalizedSlug
-    );
+    const baseSlug = slugifyTankName(tank.name);
+    if (indexByBaseSlug[baseSlug] === undefined) {
+      indexByBaseSlug[baseSlug] = i;
+    }
   }
 
+  return {
+    tanks: premiumTanks,
+    slugByTankId,
+    indexBySlug,
+    indexByBaseSlug,
+  };
+}
+
+// Cached once across all ~527 /tank/[slug] pages so each page only queries its own sales
+const getCachedPremiumTankIndex = unstable_cache(
+  fetchPremiumTankIndexUncached,
+  ["premium-tank-index"],
+  {
+    revalidate: 300,
+    tags: [CATALOG_CACHE_TAG],
+  }
+);
+
+async function fetchTankBySlugUncached(
+  rawSlug: string
+): Promise<TankPageData | null> {
+  if (!isDatabaseConfigured()) return null;
+  const normalizedSlug = rawSlug.trim().toLowerCase();
+  if (!normalizedSlug) return null;
+
+  const db = getDb();
+  const premiumIndex = await getCachedPremiumTankIndex();
+  const {
+    tanks: premiumTanks,
+    slugByTankId,
+    indexBySlug,
+    indexByBaseSlug,
+  } = premiumIndex;
+
+  // O(1) lookup by canonical slug, then fallback to bare base slug (e.g. /tank/t-34-85-rudy)
+  const matchedIdx = indexBySlug[normalizedSlug] ?? indexByBaseSlug[normalizedSlug];
+  let matched: SerializedTank | undefined =
+    matchedIdx !== undefined ? premiumTanks[matchedIdx] : undefined;
+
   let resolvedSlug = matched
-    ? (slugMap.get(matched.tankId) ?? slugifyTankName(matched.name))
+    ? (slugByTankId[String(matched.tankId)] ?? slugifyTankName(matched.name))
     : normalizedSlug;
 
   // Secondary fallback: check non-premium tanks if linked directly
@@ -523,7 +607,7 @@ async function fetchTankBySlugUncached(
     .slice(0, 6)
     .map((t) => ({
       tankId: t.tankId,
-      slug: slugMap.get(t.tankId) ?? slugifyTankName(t.name),
+      slug: slugByTankId[String(t.tankId)] ?? slugifyTankName(t.name),
       name: t.name,
       tier: t.tier,
       nation: t.nation,
@@ -539,6 +623,52 @@ async function fetchTankBySlugUncached(
     isOnSaleNow,
     relatedTanks,
   };
+}
+
+/**
+ * Return the most recently sold (or currently active) premium tank slugs for
+ * build-time static pre-rendering via `generateStaticParams()`.
+ */
+export async function getTopTankSlugs(limit = 50): Promise<string[]> {
+  if (!isDatabaseConfigured()) return [];
+
+  try {
+    const [premiumIndex, topSalesResult] = await Promise.all([
+      fetchPremiumTankIndexUncached(),
+      getDb().execute(sql`
+        SELECT tank_id
+        FROM sales
+        GROUP BY tank_id
+        ORDER BY
+          BOOL_OR(
+            starts_at <= NOW()
+            AND NOW() <= COALESCE(ends_at, starts_at + interval '7 days')
+          ) DESC,
+          MAX(starts_at) DESC
+        LIMIT ${limit}
+      `),
+    ]);
+
+    const slugs: string[] = [];
+    const seen = new Set<string>();
+
+    for (const row of topSalesResult.rows) {
+      const tankId = Number((row as { tank_id: number | string }).tank_id);
+      const slug = premiumIndex.slugByTankId[String(tankId)];
+      if (slug && !seen.has(slug)) {
+        seen.add(slug);
+        slugs.push(slug);
+      }
+    }
+
+    return slugs;
+  } catch (err) {
+    console.warn(
+      "Skipping generateStaticParams pre-render (DB unavailable):",
+      err instanceof Error ? err.message : err
+    );
+    return [];
+  }
 }
 
 const getCachedTankBySlug = unstable_cache(

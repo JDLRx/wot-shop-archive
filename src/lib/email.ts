@@ -31,6 +31,9 @@ function getTransporter(): nodemailer.Transporter {
   }
 
   cachedTransporter = nodemailer.createTransport({
+    pool: true,
+    maxConnections: 3,
+    maxMessages: 100,
     host,
     port,
     secure: port === 465,
