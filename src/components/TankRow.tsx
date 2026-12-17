@@ -74,10 +74,10 @@ export const TankRow = memo(function TankRow({
                 height={45}
                 loading="lazy"
                 decoding="async"
-                className="h-10 w-16 rounded-md border bg-muted/50 object-contain p-0.5 transition hover:border-foreground/40"
+                className="h-10 w-16 rounded-md border border-border/80 bg-muted/75 dark:bg-muted/50 object-contain p-0.5 transition hover:border-foreground/40"
               />
             ) : (
-              <div className="h-10 w-16 rounded-md border bg-muted/50" />
+              <div className="h-10 w-16 rounded-md border border-border/80 bg-muted/75 dark:bg-muted/50" />
             )}
           </Link>
           <div className="min-w-0 space-y-0.5">
@@ -98,7 +98,7 @@ export const TankRow = memo(function TankRow({
 
       <TableCell className="whitespace-nowrap">
         <div className="flex items-center gap-2">
-          <Badge variant="secondary" className="font-mono">
+          <Badge variant="secondary" className="font-mono border-border/70">
             {TIER_ROMAN[tank.tier] ?? tank.tier}
           </Badge>
           <span className="text-muted-foreground">
@@ -111,9 +111,10 @@ export const TankRow = memo(function TankRow({
         {tank.isOnSaleNow && tank.lastSale ? (
           <div className="space-y-1">
             <Badge
-              variant="default"
-              className="px-1.5 py-0 text-[10px] leading-4"
+              variant="outline"
+              className="gap-1.5 border-emerald-700/25 bg-emerald-700/10 px-2 py-0 text-[10px] font-semibold tracking-wide leading-4 text-emerald-800 dark:border-emerald-400/30 dark:bg-emerald-400/15 dark:text-emerald-300"
             >
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
               ON SALE
             </Badge>
             {activeUntilStr && (

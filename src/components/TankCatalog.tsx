@@ -512,7 +512,7 @@ export function TankCatalog({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border bg-card px-3.5 py-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border bg-card px-3.5 py-2 text-xs text-muted-foreground shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none">
           <div
             className="inline-flex items-center gap-2"
             title={
@@ -646,7 +646,7 @@ npm run check:offers`}
                 />
                 <Label
                   htmlFor="only-on-sale"
-                  className="text-xs font-normal text-muted-foreground cursor-pointer"
+                  className="text-xs font-medium text-foreground/80 cursor-pointer"
                 >
                   On sale right now only
                 </Label>
@@ -659,7 +659,7 @@ npm run check:offers`}
                 />
                 <Label
                   htmlFor="only-with-history"
-                  className="text-xs font-normal text-muted-foreground cursor-pointer"
+                  className="text-xs font-medium text-foreground/80 cursor-pointer"
                 >
                   Has recorded sale history
                 </Label>
@@ -673,7 +673,7 @@ npm run check:offers`}
                   />
                   <Label
                     htmlFor="only-subscribed"
-                    className="text-xs font-normal text-muted-foreground cursor-pointer"
+                    className="text-xs font-medium text-foreground/80 cursor-pointer"
                   >
                     My alerts ({subscribedIds.size})
                   </Label>

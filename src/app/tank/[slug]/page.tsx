@@ -317,7 +317,7 @@ export default async function TankDetailPage({
               alt={tank.name}
               width={128}
               height={80}
-              className="h-16 w-28 shrink-0 rounded-lg border bg-muted/50 object-contain p-1"
+              className="h-16 w-28 shrink-0 rounded-lg border border-border/80 bg-muted/75 dark:bg-muted/50 object-contain p-1"
             />
           ) : null}
           <div className="space-y-2">
@@ -327,7 +327,15 @@ export default async function TankDetailPage({
               </Badge>
               <Badge variant="outline">{nationLabel}</Badge>
               <Badge variant="outline">{typeLabel}</Badge>
-              {isOnSaleNow && <Badge variant="default">ON SALE NOW</Badge>}
+              {isOnSaleNow && (
+                <Badge
+                  variant="outline"
+                  className="gap-1.5 border-emerald-700/25 bg-emerald-700/10 font-semibold text-emerald-800 dark:border-emerald-400/30 dark:bg-emerald-400/15 dark:text-emerald-300"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
+                  ON SALE NOW
+                </Badge>
+              )}
             </div>
             <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
               {tank.name} Last Sold Date &amp; Price (WoT EU)

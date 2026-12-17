@@ -62,7 +62,7 @@ export default function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          <header className="sticky top-0 z-30 border-b bg-background/85 backdrop-blur">
+          <header className="sticky top-0 z-30 border-b bg-card/90 backdrop-blur-md shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:bg-background/85 dark:shadow-none">
             <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
               <Link href="/" className="flex items-center gap-2.5 group">
                 <span className="flex h-9 w-9 items-center justify-center rounded-lg border bg-secondary text-foreground transition group-hover:bg-accent">
@@ -91,7 +91,7 @@ export default function RootLayout({
             {children}
           </main>
 
-          <footer className="border-t py-6 text-center text-xs text-muted-foreground">
+          <footer className="border-t bg-card/55 py-6 text-center text-xs text-muted-foreground dark:bg-transparent">
             <div className="mx-auto max-w-7xl px-4">
               Unofficial fan project. Tank catalog synced from the official
               Wargaming.net EU Encyclopedia API; offers monitored automatically
