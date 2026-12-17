@@ -1,0 +1,575 @@
+import type { Metadata } from "next";
+import { cookies } from "next/headers";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import {
+  ArrowLeft,
+  Bell,
+  Calendar,
+  ChevronRight,
+  ExternalLink,
+} from "lucide-react";
+import { TankSubscribeForm } from "@/components/TankSubscribeForm";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { parseSubscribedCookie, SUBSCRIBED_COOKIE_NAME } from "@/lib/cookies";
+import {
+  formatChannel,
+  formatNation,
+  formatRelativeDays,
+  formatTankType,
+  getSiteBaseUrl,
+  sanitizeHttpUrl,
+  TIER_ROMAN,
+} from "@/lib/normalize";
+import { getTankBySlug } from "@/lib/queries";
+
+export const dynamic = "force-dynamic";
+
+function formatDateLong(d: Date): string {
+  return d.toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function formatPriceText(params: {
+  priceAmount: string | null;
+  currency: string | null;
+  priceLabel: string | null;
+  baseGold: number | null;
+}): { primary: string; unit: string | null; summary: string } {
+  if (params.priceAmount && params.currency) {
+    const num = Number(params.priceAmount);
+    if (!Number.isNaN(num) && num > 0) {
+      if (params.currency === "EUR") {
+        const formatted = `€${num.toFixed(2)}`;
+        return { primary: formatted, unit: null, summary: formatted };
+      }
+      if (params.currency === "GOLD") {
+        const formatted = Math.round(num).toLocaleString("en-US");
+        return {
+          primary: formatted,
+          unit: "Gold",
+          summary: `${formatted} Gold`,
+        };
+      }
+      if (params.currency === "BONDS") {
+        const formatted = Math.round(num).toLocaleString("en-US");
+        return {
+          primary: formatted,
+          unit: "Bonds",
+          summary: `${formatted} Bonds`,
+        };
+      }
+    }
+  }
+
+  if (params.priceLabel) {
+    return {
+      primary: params.priceLabel,
+      unit: null,
+      summary: params.priceLabel,
+    };
+  }
+
+  if (params.baseGold && params.baseGold > 0) {
+    const formatted = params.baseGold.toLocaleString("en-US");
+    return {
+      primary: formatted,
+      unit: "Gold",
+      summary: `${formatted} Gold (base value)`,
+    };
+  }
+
+  return { primary: "—", unit: null, summary: "price not listed" };
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const data = await getTankBySlug(slug);
+
+  if (!data) {
+    return {
+      title: "Tank Not Found",
+      robots: { index: false, follow: false },
+    };
+  }
+
+  const { tank, sales, isOnSaleNow } = data;
+  const tierRoman = TIER_ROMAN[tank.tier] ?? String(tank.tier);
+  const nationLabel = formatNation(tank.nation);
+  const typeLabel = formatTankType(tank.type);
+  const latest = sales[0] ?? null;
+
+  const title = `${tank.name} Last Sold Date & Price (WoT EU)`;
+  let description: string;
+
+  if (latest) {
+    const priceInfo = formatPriceText({
+      priceAmount: latest.priceAmount,
+      currency: latest.currency,
+      priceLabel: latest.priceLabel,
+      baseGold: tank.priceGold,
+    });
+    const dateStr = formatDateLong(latest.startsAt);
+    const channelStr = formatChannel(latest.channel);
+    description = isOnSaleNow
+      ? `${tank.name} (Tier ${tierRoman} ${nationLabel} ${typeLabel}) is ON SALE NOW in World of Tanks EU since ${dateStr} for ${priceInfo.summary} (${channelStr}). View full sale history & get free restock alerts.`
+      : `When was ${tank.name} (Tier ${tierRoman} ${nationLabel} ${typeLabel}) last sold in World of Tanks EU? Last offered on ${dateStr} for ${priceInfo.summary} (${channelStr}). View sale history & get free restock email alerts.`;
+  } else if (tank.priceGold) {
+    description = `Track when ${tank.name} (Tier ${tierRoman} ${nationLabel} ${typeLabel}, base ${tank.priceGold.toLocaleString("en-US")} Gold) goes on sale in World of Tanks EU. Subscribe for a free email alert when it returns.`;
+  } else {
+    description = `Track when ${tank.name} (Tier ${tierRoman} ${nationLabel} ${typeLabel}) was last sold in World of Tanks EU and subscribe for a free email notification when it returns to the shop.`;
+  }
+
+  const canonicalPath = `/tank/${data.slug}`;
+
+  return {
+    title,
+    description,
+    alternates: {
+      canonical: canonicalPath,
+    },
+    openGraph: {
+      type: "website",
+      title,
+      description,
+      url: canonicalPath,
+      images: tank.bigIcon ? [{ url: tank.bigIcon, alt: tank.name }] : undefined,
+    },
+    twitter: {
+      card: "summary",
+      title,
+      description,
+      images: tank.bigIcon ? [tank.bigIcon] : undefined,
+    },
+  };
+}
+
+export default async function TankDetailPage({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}) {
+  const { slug } = await params;
+  const [data, cookieStore] = await Promise.all([
+    getTankBySlug(slug),
+    cookies(),
+  ]);
+
+  if (!data) {
+    notFound();
+  }
+
+  const { tank, sales, isOnSaleNow, relatedTanks } = data;
+  const subscribedIds = parseSubscribedCookie(
+    cookieStore.get(SUBSCRIBED_COOKIE_NAME)?.value
+  );
+  const initialSubscribed = subscribedIds.includes(tank.tankId);
+
+  const tierRoman = TIER_ROMAN[tank.tier] ?? String(tank.tier);
+  const nationLabel = formatNation(tank.nation);
+  const typeLabel = formatTankType(tank.type);
+  const latestSale = sales[0] ?? null;
+
+  const latestPrice = formatPriceText({
+    priceAmount: latestSale?.priceAmount ?? null,
+    currency: latestSale?.currency ?? null,
+    priceLabel: latestSale?.priceLabel ?? null,
+    baseGold: tank.priceGold,
+  });
+
+  const siteBaseUrl = getSiteBaseUrl();
+  const pageUrl = `${siteBaseUrl}/tank/${data.slug}`;
+
+  // FAQ answers (used for both visible HTML and JSON-LD FAQPage schema)
+  const faqWhenAnswer = latestSale
+    ? isOnSaleNow
+      ? `${tank.name} is currently on sale in World of Tanks EU (${formatChannel(latestSale.channel)}), starting ${formatDateLong(latestSale.startsAt)}${latestSale.endsAt ? ` through ${formatDateLong(latestSale.endsAt)}` : ""}.`
+      : `${tank.name} was last recorded on sale in World of Tanks EU on ${formatDateLong(latestSale.startsAt)} (${formatRelativeDays(latestSale.startsAt)}) via ${formatChannel(latestSale.channel)}.`
+    : `No World of Tanks EU sale has been recorded for ${tank.name} in our archive yet. Subscribe above to be emailed the moment it appears.`;
+
+  const faqPriceAnswer = latestSale
+    ? `On its most recent offer (${formatDateLong(latestSale.startsAt)}), ${tank.name} was listed at ${latestPrice.summary} via ${formatChannel(latestSale.channel)}.${tank.priceGold ? ` Its base Wargaming Encyclopedia gold value is ${tank.priceGold.toLocaleString("en-US")} Gold.` : ""}`
+    : tank.priceGold
+      ? `According to the official Wargaming Encyclopedia API, ${tank.name} has a base value of ${tank.priceGold.toLocaleString("en-US")} Gold. Actual bundle prices in Gold or EUR vary by offer.`
+      : `Wargaming does not publish a fixed base gold value for ${tank.name}; pricing depends on the specific Premium Shop, Auction, or special event bundle.`;
+
+  const faqNotifyAnswer = `Enter your email in the restock alert form on this page and click the confirmation link in your inbox. Our tracker checks official World of Tanks EU offers every 2 hours and emails you automatically when ${tank.name} returns.`;
+
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          {
+            "@type": "ListItem",
+            position: 1,
+            name: "WoT EU Tank Tracker",
+            item: siteBaseUrl,
+          },
+          {
+            "@type": "ListItem",
+            position: 2,
+            name: `Tier ${tierRoman} ${tank.name}`,
+            item: pageUrl,
+          },
+        ],
+      },
+      {
+        "@type": "FAQPage",
+        mainEntity: [
+          {
+            "@type": "Question",
+            name: `When was ${tank.name} last sold in World of Tanks EU?`,
+            acceptedAnswer: {
+              "@type": "Answer",
+              text: faqWhenAnswer,
+            },
+          },
+          {
+            "@type": "Question",
+            name: `How much does ${tank.name} cost in World of Tanks EU?`,
+            acceptedAnswer: {
+              "@type": "Answer",
+              text: faqPriceAnswer,
+            },
+          },
+          {
+            "@type": "Question",
+            name: `How can I get notified when ${tank.name} goes on sale again?`,
+            acceptedAnswer: {
+              "@type": "Answer",
+              text: faqNotifyAnswer,
+            },
+          },
+        ],
+      },
+    ],
+  };
+
+  return (
+    <div className="space-y-6">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c"),
+        }}
+      />
+
+      {/* Breadcrumbs */}
+      <nav
+        aria-label="Breadcrumb"
+        className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
+      >
+        <div className="flex items-center gap-1.5">
+          <Link href="/" className="hover:text-foreground transition">
+            Catalog
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5" />
+          <span>Tier {tierRoman}</span>
+          <ChevronRight className="h-3.5 w-3.5" />
+          <span className="text-foreground font-medium">{tank.name}</span>
+        </div>
+
+        <Button variant="ghost" size="sm" asChild>
+          <Link href="/">
+            <ArrowLeft className="h-3.5 w-3.5" />
+            All Tanks
+          </Link>
+        </Button>
+      </nav>
+
+      {/* Hero header */}
+      <section className="flex flex-col gap-5 rounded-xl border bg-card p-6 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-4">
+          {tank.bigIcon ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={tank.bigIcon}
+              alt={tank.name}
+              width={128}
+              height={80}
+              className="h-16 w-28 shrink-0 rounded-lg border bg-muted/50 object-contain p-1"
+            />
+          ) : null}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="secondary" className="font-mono">
+                Tier {tierRoman}
+              </Badge>
+              <Badge variant="outline">{nationLabel}</Badge>
+              <Badge variant="outline">{typeLabel}</Badge>
+              {isOnSaleNow && <Badge variant="default">ON SALE NOW</Badge>}
+            </div>
+            <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+              {tank.name} — Last Sold Date &amp; Price (WoT EU)
+            </h1>
+            <p className="text-sm text-muted-foreground max-w-2xl">
+              {faqWhenAnswer}
+            </p>
+          </div>
+        </div>
+
+        {sanitizeHttpUrl(latestSale?.sourceUrl) && isOnSaleNow && (
+          <Button asChild className="shrink-0">
+            <a
+              href={sanitizeHttpUrl(latestSale?.sourceUrl)!}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              View Current Offer
+              <ExternalLink className="h-4 w-4" />
+            </a>
+          </Button>
+        )}
+      </section>
+
+      {/* 3 KPI cards */}
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <Card className="py-4 gap-1">
+          <CardHeader className="pb-0">
+            <CardDescription>Last Sold (WoT EU)</CardDescription>
+            <CardTitle className="text-xl tabular-nums">
+              {latestSale
+                ? formatRelativeDays(latestSale.startsAt)
+                : "Not recorded yet"}
+            </CardTitle>
+            <p className="text-xs text-muted-foreground">
+              {latestSale
+                ? formatDateLong(latestSale.startsAt)
+                : "Tracking automatically every 2 hours"}
+            </p>
+          </CardHeader>
+        </Card>
+
+        <Card className="py-4 gap-1">
+          <CardHeader className="pb-0">
+            <CardDescription>
+              {latestSale ? "Last Recorded Price" : "Base Encyclopedia Value"}
+            </CardDescription>
+            <CardTitle className="text-xl tabular-nums flex items-baseline gap-1.5">
+              <span>{latestPrice.primary}</span>
+              {latestPrice.unit && (
+                <span className="text-xs font-medium text-muted-foreground">
+                  {latestPrice.unit}
+                </span>
+              )}
+            </CardTitle>
+            <p className="text-xs text-muted-foreground">
+              {latestSale
+                ? formatChannel(latestSale.channel)
+                : tank.priceGold
+                  ? "Wargaming base gold value"
+                  : "Bundle pricing varies"}
+            </p>
+          </CardHeader>
+        </Card>
+
+        <Card className="py-4 gap-1">
+          <CardHeader className="pb-0">
+            <CardDescription>Active Alert Watchers</CardDescription>
+            <CardTitle className="text-xl tabular-nums inline-flex items-center gap-2">
+              <Bell className="h-4 w-4 text-muted-foreground" />
+              {tank.watchersCount}
+            </CardTitle>
+            <p className="text-xs text-muted-foreground">
+              {sales.length} recorded sale{sales.length === 1 ? "" : "s"} in
+              archive
+            </p>
+          </CardHeader>
+        </Card>
+      </section>
+
+      {/* Inline restock alert subscription form */}
+      <TankSubscribeForm
+        tankId={tank.tankId}
+        tankName={tank.name}
+        tankTier={tank.tier}
+        initialSubscribed={initialSubscribed}
+      />
+
+      {/* Full crawlable Sale History table */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">
+            {tank.name} Sale History (EU Server)
+          </CardTitle>
+          <CardDescription>
+            Complete chronological log of recorded World of Tanks EU offers for{" "}
+            {tank.name}.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {sales.length === 0 ? (
+            <div className="rounded-lg border bg-muted/40 p-6 text-center text-sm text-muted-foreground">
+              No sales have been recorded for {tank.name} yet. Subscribe above
+              to get an email alert as soon as it returns to the EU shop.
+            </div>
+          ) : (
+            <div className="rounded-lg border overflow-hidden">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Start Date</TableHead>
+                    <TableHead>End Date</TableHead>
+                    <TableHead>Channel</TableHead>
+                    <TableHead>Price</TableHead>
+                    <TableHead>Announcement</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {sales.map((sale) => {
+                    const price = formatPriceText({
+                      priceAmount: sale.priceAmount,
+                      currency: sale.currency,
+                      priceLabel: sale.priceLabel,
+                      baseGold: null,
+                    });
+                    const safeUrl = sanitizeHttpUrl(sale.sourceUrl);
+                    return (
+                      <TableRow key={sale.id}>
+                        <TableCell className="whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1.5 font-medium">
+                            <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
+                            {formatDateLong(sale.startsAt)}
+                          </span>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-muted-foreground">
+                          {sale.endsAt ? formatDateLong(sale.endsAt) : "—"}
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant="secondary">
+                            {formatChannel(sale.channel)}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap font-semibold tabular-nums">
+                          {price.primary}
+                          {price.unit ? ` ${price.unit}` : ""}
+                        </TableCell>
+                        <TableCell className="whitespace-normal max-w-xs">
+                          <div className="space-y-0.5">
+                            {safeUrl ? (
+                              <a
+                                href={safeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4 hover:text-muted-foreground"
+                              >
+                                {sale.sourceTitle || "Official offer"}
+                                <ExternalLink className="h-3 w-3 shrink-0" />
+                              </a>
+                            ) : (
+                              <span>{sale.sourceTitle || "Recorded offer"}</span>
+                            )}
+                            {sale.notes && (
+                              <p className="text-xs text-muted-foreground">
+                                {sale.notes}
+                              </p>
+                            )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Visible FAQ section (matches JSON-LD FAQPage) */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">
+            Frequently Asked Questions — {tank.name}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4 text-sm">
+          <div className="space-y-1">
+            <h2 className="font-semibold text-foreground">
+              When was {tank.name} last sold in World of Tanks EU?
+            </h2>
+            <p className="text-muted-foreground">{faqWhenAnswer}</p>
+          </div>
+          <div className="space-y-1">
+            <h2 className="font-semibold text-foreground">
+              How much does {tank.name} cost in World of Tanks EU?
+            </h2>
+            <p className="text-muted-foreground">{faqPriceAnswer}</p>
+          </div>
+          <div className="space-y-1">
+            <h2 className="font-semibold text-foreground">
+              How can I get notified when {tank.name} goes on sale again?
+            </h2>
+            <p className="text-muted-foreground">{faqNotifyAnswer}</p>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Related Tanks internal linking */}
+      {relatedTanks.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-lg font-semibold tracking-tight">
+            Related Tier {tierRoman} Premium Tanks
+          </h2>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {relatedTanks.map((rel) => (
+              <Link
+                key={rel.tankId}
+                href={`/tank/${rel.slug}`}
+                className="flex items-center gap-3 rounded-xl border bg-card p-3 transition hover:bg-accent/50"
+              >
+                {rel.bigIcon ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={rel.bigIcon}
+                    alt={rel.name}
+                    width={64}
+                    height={40}
+                    loading="lazy"
+                    className="h-10 w-16 shrink-0 rounded-md border bg-muted/50 object-contain p-0.5"
+                  />
+                ) : (
+                  <div className="h-10 w-16 shrink-0 rounded-md border bg-muted/50" />
+                )}
+                <div className="min-w-0">
+                  <div className="truncate font-medium text-sm text-foreground">
+                    {rel.name}
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    Tier {TIER_ROMAN[rel.tier] ?? rel.tier} ·{" "}
+                    {formatNation(rel.nation)} · {formatTankType(rel.type)}
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

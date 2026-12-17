@@ -5,12 +5,46 @@ import { Analytics } from "@vercel/analytics/next";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
+import { getSiteBaseUrl } from "@/lib/normalize";
 import "./globals.css";
 
+const siteBaseUrl = getSiteBaseUrl();
+
 export const metadata: Metadata = {
-  title: "WoT EU Tank Sales Tracker",
+  metadataBase: new URL(siteBaseUrl),
+  title: {
+    default: "WoT EU Tank Sales Tracker — Last Sold Dates & Alerts",
+    template: "%s | WoT EU Tank Tracker",
+  },
   description:
-    "Automated World of Tanks EU tracker showing when premium tanks were last sold, with free email alerts when a tank returns.",
+    "Track when World of Tanks (EU) premium and special tanks were last sold, check their gold or EUR price history, and subscribe for free restock email alerts.",
+  keywords: [
+    "World of Tanks EU",
+    "WoT EU premium shop",
+    "WoT tank last sold",
+    "World of Tanks premium tank sale history",
+    "WoT restock alert",
+  ],
+  alternates: {
+    canonical: "/",
+  },
+  openGraph: {
+    type: "website",
+    siteName: "WoT EU Tank Tracker",
+    title: "WoT EU Tank Sales Tracker — Last Sold Dates & Alerts",
+    description:
+      "Track when World of Tanks (EU) premium tanks were last sold, check price history, and get free email alerts when a tank returns.",
+    url: "/",
+  },
+  twitter: {
+    card: "summary",
+    title: "WoT EU Tank Sales Tracker — Last Sold Dates & Alerts",
+    description:
+      "Track when World of Tanks (EU) premium tanks were last sold and get free email alerts when a tank returns.",
+  },
+  verification: process.env.GOOGLE_SITE_VERIFICATION
+    ? { google: process.env.GOOGLE_SITE_VERIFICATION }
+    : undefined,
 };
 
 export default function RootLayout({

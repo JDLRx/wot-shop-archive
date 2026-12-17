@@ -1,8 +1,10 @@
-import { and, count, desc, eq, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, or } from "drizzle-orm";
 import { getDb, isDatabaseConfigured, sales, subscriptions, tanks, type Sale, type Tank } from "@/db";
+import { buildTankSlugMap, slugifyTankName } from "@/lib/normalize";
 
 export interface TankWithSaleSummary {
   tankId: number;
+  slug: string;
   name: string;
   shortName: string;
   tier: number;
@@ -34,6 +36,25 @@ export interface TankDetailData {
   tank: Tank;
   sales: Sale[];
   isOnSaleNow: boolean;
+}
+
+export interface RelatedTankItem {
+  tankId: number;
+  slug: string;
+  name: string;
+  tier: number;
+  nation: string;
+  type: string;
+  priceGold: number | null;
+  bigIcon: string | null;
+}
+
+export interface TankPageData {
+  tank: Tank;
+  slug: string;
+  sales: Sale[];
+  isOnSaleNow: boolean;
+  relatedTanks: RelatedTankItem[];
 }
 
 export async function getTanksWithSales(options?: {
@@ -79,6 +100,7 @@ export async function getTanksWithSales(options?: {
 
   const now = Date.now();
   let activeSalesNow = 0;
+  const slugMap = buildTankSlugMap(tankRows);
 
   const combined: TankWithSaleSummary[] = tankRows.map((t) => {
     const tankSales = salesByTank.get(t.tankId) ?? [];
@@ -96,6 +118,7 @@ export async function getTanksWithSales(options?: {
 
     return {
       tankId: t.tankId,
+      slug: slugMap.get(t.tankId) ?? slugifyTankName(t.name),
       name: t.name,
       shortName: t.shortName,
       tier: t.tier,
@@ -177,6 +200,156 @@ export async function getTankDetail(
   });
 
   return { tank, sales: tankSales, isOnSaleNow };
+}
+
+export async function getTankBySlug(
+  rawSlug: string
+): Promise<TankPageData | null> {
+  if (!isDatabaseConfigured()) return null;
+  const normalizedSlug = rawSlug.trim().toLowerCase();
+  if (!normalizedSlug) return null;
+
+  const db = getDb();
+  const premiumTanks = await db
+    .select()
+    .from(tanks)
+    .where(or(eq(tanks.isPremium, true), eq(tanks.isGift, true)))
+    .orderBy(asc(tanks.tankId));
+
+  const slugMap = buildTankSlugMap(premiumTanks);
+
+  let matched: Tank | undefined = premiumTanks.find(
+    (t) => slugMap.get(t.tankId) === normalizedSlug
+  );
+
+  // Fallback: bare base slug match (e.g. /tank/t-34-85-rudy -> first matching tank)
+  if (!matched) {
+    matched = premiumTanks.find(
+      (t) => slugifyTankName(t.name) === normalizedSlug
+    );
+  }
+
+  let resolvedSlug = matched
+    ? (slugMap.get(matched.tankId) ?? slugifyTankName(matched.name))
+    : normalizedSlug;
+
+  // Secondary fallback: check non-premium tanks if someone linked directly
+  if (!matched) {
+    const allTanks = await db
+      .select()
+      .from(tanks)
+      .orderBy(asc(tanks.tankId));
+    const allSlugMap = buildTankSlugMap(allTanks);
+    matched =
+      allTanks.find((t) => allSlugMap.get(t.tankId) === normalizedSlug) ??
+      allTanks.find((t) => slugifyTankName(t.name) === normalizedSlug);
+    if (matched) {
+      resolvedSlug =
+        allSlugMap.get(matched.tankId) ?? slugifyTankName(matched.name);
+    }
+  }
+
+  if (!matched) return null;
+
+  const tankSales = await db
+    .select()
+    .from(sales)
+    .where(eq(sales.tankId, matched.tankId))
+    .orderBy(desc(sales.startsAt), desc(sales.id));
+
+  const now = Date.now();
+  const isOnSaleNow = tankSales.some((s) => {
+    const start = s.startsAt.getTime();
+    const end = s.endsAt
+      ? s.endsAt.getTime()
+      : start + 7 * 24 * 60 * 60 * 1000;
+    return start <= now && now <= end;
+  });
+
+  // Up to 6 related premium/gift tanks (same tier and same class or nation)
+  const relatedTanks: RelatedTankItem[] = premiumTanks
+    .filter(
+      (t) =>
+        t.tankId !== matched!.tankId &&
+        t.tier === matched!.tier &&
+        (t.type === matched!.type || t.nation === matched!.nation)
+    )
+    .sort((a, b) => {
+      const aScore =
+        (a.type === matched!.type ? 2 : 0) +
+        (a.nation === matched!.nation ? 1 : 0);
+      const bScore =
+        (b.type === matched!.type ? 2 : 0) +
+        (b.nation === matched!.nation ? 1 : 0);
+      if (aScore !== bScore) return bScore - aScore;
+      return b.watchersCount - a.watchersCount || a.name.localeCompare(b.name);
+    })
+    .slice(0, 6)
+    .map((t) => ({
+      tankId: t.tankId,
+      slug: slugMap.get(t.tankId) ?? slugifyTankName(t.name),
+      name: t.name,
+      tier: t.tier,
+      nation: t.nation,
+      type: t.type,
+      priceGold: t.priceGold,
+      bigIcon: t.bigIcon,
+    }));
+
+  return {
+    tank: matched,
+    slug: resolvedSlug,
+    sales: tankSales,
+    isOnSaleNow,
+    relatedTanks,
+  };
+}
+
+export async function getSitemapTanks(): Promise<
+  { slug: string; lastModified: Date }[]
+> {
+  if (!isDatabaseConfigured()) return [];
+
+  const db = getDb();
+  const premiumTanks = await db
+    .select({
+      tankId: tanks.tankId,
+      name: tanks.name,
+      nation: tanks.nation,
+      updatedAt: tanks.updatedAt,
+    })
+    .from(tanks)
+    .where(or(eq(tanks.isPremium, true), eq(tanks.isGift, true)))
+    .orderBy(asc(tanks.tankId));
+
+  const saleRows = await db
+    .select({
+      tankId: sales.tankId,
+      startsAt: sales.startsAt,
+    })
+    .from(sales)
+    .orderBy(desc(sales.startsAt));
+
+  const latestSaleByTank = new Map<number, Date>();
+  for (const s of saleRows) {
+    if (!latestSaleByTank.has(s.tankId)) {
+      latestSaleByTank.set(s.tankId, s.startsAt);
+    }
+  }
+
+  const slugMap = buildTankSlugMap(premiumTanks);
+
+  return premiumTanks.map((t) => {
+    const latestSale = latestSaleByTank.get(t.tankId);
+    const lastModified =
+      latestSale && latestSale.getTime() > t.updatedAt.getTime()
+        ? latestSale
+        : t.updatedAt;
+    return {
+      slug: slugMap.get(t.tankId) ?? slugifyTankName(t.name),
+      lastModified,
+    };
+  });
 }
 
 /**

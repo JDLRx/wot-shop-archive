@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   ArrowDown,
@@ -713,22 +714,33 @@ npm run check:offers`}
                   <TableRow key={tank.tankId}>
                     <TableCell className="whitespace-normal min-w-[210px]">
                       <div className="flex items-center gap-3">
-                        {tank.bigIcon ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={tank.bigIcon}
-                            alt={tank.name}
-                            width={72}
-                            height={45}
-                            loading="lazy"
-                            className="h-10 w-16 shrink-0 rounded-md border bg-muted/50 object-contain p-0.5"
-                          />
-                        ) : (
-                          <div className="h-10 w-16 shrink-0 rounded-md border bg-muted/50" />
-                        )}
+                        <Link
+                          href={`/tank/${tank.slug}`}
+                          className="shrink-0"
+                          aria-label={`View ${tank.name} sale history`}
+                        >
+                          {tank.bigIcon ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={tank.bigIcon}
+                              alt={tank.name}
+                              width={72}
+                              height={45}
+                              loading="lazy"
+                              className="h-10 w-16 rounded-md border bg-muted/50 object-contain p-0.5 transition hover:border-foreground/40"
+                            />
+                          ) : (
+                            <div className="h-10 w-16 rounded-md border bg-muted/50" />
+                          )}
+                        </Link>
                         <div className="min-w-0 space-y-1">
                           <div className="font-medium leading-snug text-foreground">
-                            {tank.name}
+                            <Link
+                              href={`/tank/${tank.slug}`}
+                              className="hover:underline underline-offset-4"
+                            >
+                              {tank.name}
+                            </Link>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                             <span>{formatTankType(tank.type)}</span>

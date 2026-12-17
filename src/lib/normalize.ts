@@ -111,3 +111,49 @@ export function formatRelativeDays(date: Date | string | null | undefined): stri
   const years = (diffDays / 365).toFixed(1).replace(/\.0$/, "");
   return `${years} yr ago`;
 }
+
+export function slugifyTankName(name: string): string {
+  return name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export function buildTankSlugMap<
+  T extends { tankId: number; name: string; nation: string }
+>(tankList: T[]): Map<number, string> {
+  const baseCounts = new Map<string, number>();
+  for (const t of tankList) {
+    const base = slugifyTankName(t.name) || `tank-${t.tankId}`;
+    baseCounts.set(base, (baseCounts.get(base) ?? 0) + 1);
+  }
+
+  const usedSlugs = new Set<string>();
+  const result = new Map<number, string>();
+
+  for (const t of tankList) {
+    const base = slugifyTankName(t.name) || `tank-${t.tankId}`;
+    let candidate =
+      (baseCounts.get(base) ?? 0) === 1
+        ? base
+        : `${base}-${slugifyTankName(t.nation) || "eu"}`;
+
+    if (usedSlugs.has(candidate)) {
+      candidate = `${candidate}-${t.tankId}`;
+    }
+
+    usedSlugs.add(candidate);
+    result.set(t.tankId, candidate);
+  }
+
+  return result;
+}
+
+export function getSiteBaseUrl(): string {
+  return (
+    process.env.NEXT_PUBLIC_APP_URL ||
+    "https://wot-eu-tank-tracker.vercel.app"
+  ).replace(/\/+$/, "");
+}
