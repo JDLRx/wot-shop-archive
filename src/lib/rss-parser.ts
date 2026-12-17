@@ -20,6 +20,7 @@ export interface ParsedOfferArticle {
   goldTankSpans: string[];
   allTankSpans: string[];
   sectionHeadings: string[];
+  publishedAt: Date | null;
   startsAt: Date | null;
   endsAt: Date | null;
   channelHint:
@@ -173,6 +174,8 @@ export function parseOfferArticleHtml(
     $('meta[name="description"]').attr("content")?.trim() ||
     "";
 
+  const publishedAt = extractPublishedDate($);
+
   // Remove global chrome (nav, footer, scripts, styles) before reading article body
   $(
     "script, style, noscript, nav, footer, header, .nav-wrapper, .footer, .commonmenu-wrapper"
@@ -242,11 +245,44 @@ export function parseOfferArticleHtml(
     goldTankSpans,
     allTankSpans,
     sectionHeadings,
+    publishedAt,
     startsAt,
     endsAt,
     channelHint,
     cleanBodyText,
   };
+}
+
+function parseValidArticleDate(raw: string | undefined | null): Date | null {
+  if (!raw) return null;
+  const d = new Date(raw.trim());
+  if (Number.isNaN(d.getTime())) return null;
+  const year = d.getUTCFullYear();
+  if (year < 2015 || year > 2040) return null;
+  return d;
+}
+
+function extractPublishedDate($: cheerio.CheerioAPI): Date | null {
+  const metaDate = parseValidArticleDate(
+    $('meta[property="article:published_time"]').attr("content")
+  );
+  if (metaDate) return metaDate;
+
+  let jsonLdDate: Date | null = null;
+  $('script[type="application/ld+json"]').each((_, el) => {
+    if (jsonLdDate) return;
+    const text = $(el).text();
+    const m = text.match(/"datePublished"\s*:\s*"([^"]+)"/);
+    if (m?.[1]) {
+      jsonLdDate = parseValidArticleDate(m[1]);
+    }
+  });
+  if (jsonLdDate) return jsonLdDate;
+
+  const timeElDate = parseValidArticleDate(
+    $("time[datetime]").first().attr("datetime")
+  );
+  return timeElDate;
 }
 
 function detectChannelHint(

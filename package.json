@@ -13,7 +13,8 @@
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
     "sync:tanks": "tsx scripts/sync-tanks.ts",
-    "check:offers": "tsx scripts/check-offers.ts"
+    "check:offers": "tsx scripts/check-offers.ts",
+    "backfill:history": "tsx scripts/backfill-history.ts"
   },
   "dependencies": {
     "@google/genai": "^1.0.0",
