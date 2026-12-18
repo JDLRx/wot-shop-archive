@@ -13,24 +13,33 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Bell,
   Calendar,
   Check,
   CheckCircle2,
   ExternalLink,
+  History,
   Loader2,
   MailCheck,
+  RotateCcw,
   Search,
+  X,
 } from "lucide-react";
 import {
   TankRow,
   type IndexedTank,
   type TankPriceDisplay,
 } from "@/components/TankRow";
+import {
+  NationFlag,
+  TankClassIcon,
+  WOT_CLASS_ORDER,
+  WOT_NATION_ORDER,
+} from "@/components/WotIcons";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -211,14 +220,74 @@ export function TankCatalog({
 }: TankCatalogProps) {
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
-  const [tierFilter, setTierFilter] = useState<string>("all");
-  const [nationFilter, setNationFilter] = useState<string>("all");
-  const [typeFilter, setTypeFilter] = useState<string>("all");
+  const [selectedTiers, setSelectedTiers] = useState<Set<number>>(
+    () => new Set()
+  );
+  const [selectedNations, setSelectedNations] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [selectedTypes, setSelectedTypes] = useState<Set<string>>(
+    () => new Set()
+  );
   const [onlyOnSale, setOnlyOnSale] = useState(false);
   const [onlyWithHistory, setOnlyWithHistory] = useState(false);
   const [onlySubscribed, setOnlySubscribed] = useState(false);
   const [sortField, setSortField] = useState<SortField>("lastSold");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
+
+  const availableTiers = useMemo(() => {
+    const tierSet = new Set<number>([2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    for (const t of initialTanks) {
+      if (t.tier >= 1) tierSet.add(t.tier);
+    }
+    return Array.from(tierSet).sort((a, b) => a - b);
+  }, [initialTanks]);
+
+  function toggleTier(tier: number) {
+    setSelectedTiers((prev) => {
+      const next = new Set(prev);
+      if (next.has(tier)) next.delete(tier);
+      else next.add(tier);
+      return next;
+    });
+  }
+
+  function toggleNation(nation: string) {
+    setSelectedNations((prev) => {
+      const next = new Set(prev);
+      if (next.has(nation)) next.delete(nation);
+      else next.add(nation);
+      return next;
+    });
+  }
+
+  function toggleType(type: string) {
+    setSelectedTypes((prev) => {
+      const next = new Set(prev);
+      if (next.has(type)) next.delete(type);
+      else next.add(type);
+      return next;
+    });
+  }
+
+  const hasActiveFilters =
+    search.trim().length > 0 ||
+    selectedTiers.size > 0 ||
+    selectedNations.size > 0 ||
+    selectedTypes.size > 0 ||
+    onlyOnSale ||
+    onlyWithHistory ||
+    onlySubscribed;
+
+  function resetAllFilters() {
+    setSearch("");
+    setSelectedTiers(new Set());
+    setSelectedNations(new Set());
+    setSelectedTypes(new Set());
+    setOnlyOnSale(false);
+    setOnlyWithHistory(false);
+    setOnlySubscribed(false);
+  }
 
   // Client-hydrated notice (from /api/confirm or /api/unsubscribe redirect) & subscribed cookie
   const [notice, setNotice] = useState<string | null>(null);
@@ -307,14 +376,14 @@ export function TankCatalog({
 
   const filteredTanks = useMemo(() => {
     const q = deferredSearch.trim().toLowerCase();
-    const tierNum = tierFilter === "all" ? null : Number(tierFilter);
 
     const list = indexedTanks.filter((item) => {
       const t = item.tank;
       if (q && !item.searchKey.includes(q)) return false;
-      if (tierNum !== null && t.tier !== tierNum) return false;
-      if (nationFilter !== "all" && t.nation !== nationFilter) return false;
-      if (typeFilter !== "all" && t.type !== typeFilter) return false;
+      if (selectedTiers.size > 0 && !selectedTiers.has(t.tier)) return false;
+      if (selectedNations.size > 0 && !selectedNations.has(t.nation))
+        return false;
+      if (selectedTypes.size > 0 && !selectedTypes.has(t.type)) return false;
       if (onlyOnSale && !t.isOnSaleNow) return false;
       if (onlyWithHistory && t.saleCount === 0) return false;
       if (onlySubscribed && !subscribedIds.has(t.tankId)) return false;
@@ -385,9 +454,9 @@ export function TankCatalog({
   }, [
     indexedTanks,
     deferredSearch,
-    tierFilter,
-    nationFilter,
-    typeFilter,
+    selectedTiers,
+    selectedNations,
+    selectedTypes,
     onlyOnSale,
     onlyWithHistory,
     onlySubscribed,
@@ -578,117 +647,202 @@ npm run check:offers`}
         </Alert>
       )}
 
-      {/* Filter bar */}
-      <Card className="py-4 gap-4">
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <div className="relative lg:col-span-2">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+      {/* WoT-style garage filter bar (inspired by Tomato.gg & Skill4ltu.eu) */}
+      <Card className="py-3 gap-0">
+        <CardContent className="px-4 space-y-2.5">
+          {/* Row 1: Search + Nation Flags + Tank Class Icons + Roman Tiers */}
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2.5">
+            {/* Search input */}
+            <div className="relative w-full sm:w-[210px] shrink-0">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search tank name (e.g. Bourrasque, Tornvagn, ELC)..."
-                className="pl-9"
+                placeholder="Search vehicles..."
+                className="h-8 pl-8 pr-7 text-xs"
               />
-            </div>
-
-            <Select value={tierFilter} onValueChange={setTierFilter}>
-              <SelectTrigger aria-label="Filter by tier">
-                <SelectValue placeholder="All Tiers" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Tiers</SelectItem>
-                {[10, 9, 8, 7, 6, 5, 4, 3, 2].map((t) => (
-                  <SelectItem key={t} value={String(t)}>
-                    Tier {TIER_ROMAN[t]} ({t})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            <Select value={nationFilter} onValueChange={setNationFilter}>
-              <SelectTrigger aria-label="Filter by nation">
-                <SelectValue placeholder="All Nations" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Nations</SelectItem>
-                {Object.entries(NATION_LABELS).map(([key, label]) => (
-                  <SelectItem key={key} value={key}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            <Select value={typeFilter} onValueChange={setTypeFilter}>
-              <SelectTrigger aria-label="Filter by tank class">
-                <SelectValue placeholder="All Classes" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Classes</SelectItem>
-                {Object.entries(TYPE_LABELS).map(([key, label]) => (
-                  <SelectItem key={key} value={key}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-4 border-t pt-3">
-            <div className="flex flex-wrap items-center gap-5">
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="only-on-sale"
-                  checked={onlyOnSale}
-                  onCheckedChange={(v) => setOnlyOnSale(Boolean(v))}
-                />
-                <Label
-                  htmlFor="only-on-sale"
-                  className="text-xs font-medium text-foreground/80 cursor-pointer"
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
                 >
-                  On sale right now only
-                </Label>
-              </div>
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="only-with-history"
-                  checked={onlyWithHistory}
-                  onCheckedChange={(v) => setOnlyWithHistory(Boolean(v))}
-                />
-                <Label
-                  htmlFor="only-with-history"
-                  className="text-xs font-medium text-foreground/80 cursor-pointer"
-                >
-                  Has recorded sale history
-                </Label>
-              </div>
-              {subscribedIds.size > 0 && (
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="only-subscribed"
-                    checked={onlySubscribed}
-                    onCheckedChange={(v) => setOnlySubscribed(Boolean(v))}
-                  />
-                  <Label
-                    htmlFor="only-subscribed"
-                    className="text-xs font-medium text-foreground/80 cursor-pointer"
-                  >
-                    My alerts ({subscribedIds.size})
-                  </Label>
-                </div>
+                  <X className="h-3.5 w-3.5" />
+                </button>
               )}
             </div>
 
-            <div className="flex items-center gap-3 text-xs text-muted-foreground">
-              <span>
+            <div className="hidden xl:block h-5 w-px bg-border shrink-0" />
+
+            {/* Nation flag multi-select strip */}
+            <div
+              role="group"
+              aria-label="Filter by nation"
+              className="flex flex-wrap items-center gap-0.5 rounded-md border border-border/80 bg-background/55 dark:bg-input/20 p-0.5"
+            >
+              {WOT_NATION_ORDER.map((nation) => {
+                const active = selectedNations.has(nation);
+                const dimmed = selectedNations.size > 0 && !active;
+                const label = NATION_LABELS[nation] ?? nation;
+                return (
+                  <button
+                    key={nation}
+                    type="button"
+                    onClick={() => toggleNation(nation)}
+                    aria-pressed={active}
+                    title={label}
+                    className={`inline-flex h-7 w-8 items-center justify-center rounded-[4px] transition cursor-pointer ${
+                      active
+                        ? "bg-accent ring-1 ring-foreground/45 shadow-xs"
+                        : "hover:bg-accent/70"
+                    } ${dimmed ? "opacity-35 hover:opacity-80" : "opacity-100"}`}
+                  >
+                    <NationFlag nation={nation} />
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="hidden xl:block h-5 w-px bg-border shrink-0" />
+
+            {/* Tank class geometric icons multi-select strip */}
+            <div
+              role="group"
+              aria-label="Filter by vehicle class"
+              className="flex items-center gap-0.5 rounded-md border border-border/80 bg-background/55 dark:bg-input/20 p-0.5"
+            >
+              {WOT_CLASS_ORDER.map((type) => {
+                const active = selectedTypes.has(type);
+                const label = TYPE_LABELS[type] ?? type;
+                return (
+                  <button
+                    key={type}
+                    type="button"
+                    onClick={() => toggleType(type)}
+                    aria-pressed={active}
+                    title={label}
+                    className={`inline-flex h-7 w-7 items-center justify-center rounded-[4px] transition cursor-pointer ${
+                      active
+                        ? "bg-primary text-primary-foreground shadow-xs"
+                        : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                    }`}
+                  >
+                    <TankClassIcon type={type} className="h-3.5 w-3.5" />
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="hidden xl:block h-5 w-px bg-border shrink-0" />
+
+            {/* Roman numeral tier multi-select strip */}
+            <div
+              role="group"
+              aria-label="Filter by tier"
+              className="flex flex-wrap items-center gap-0.5 rounded-md border border-border/80 bg-background/55 dark:bg-input/20 p-0.5"
+            >
+              {availableTiers.map((tier) => {
+                const active = selectedTiers.has(tier);
+                const roman = TIER_ROMAN[tier] ?? String(tier);
+                return (
+                  <button
+                    key={tier}
+                    type="button"
+                    onClick={() => toggleTier(tier)}
+                    aria-pressed={active}
+                    title={`Tier ${roman} (${tier})`}
+                    className={`inline-flex h-7 min-w-[28px] items-center justify-center rounded-[4px] px-1.5 font-mono text-xs transition cursor-pointer ${
+                      active
+                        ? "bg-primary text-primary-foreground font-semibold shadow-xs"
+                        : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                    }`}
+                  >
+                    {roman}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Row 2: Quick Status Toggles + Result Count + Reset + Sort */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setOnlyOnSale((v) => !v)}
+                aria-pressed={onlyOnSale}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition cursor-pointer ${
+                  onlyOnSale
+                    ? "border-emerald-700/35 bg-emerald-700/12 text-emerald-800 dark:border-emerald-400/40 dark:bg-emerald-400/15 dark:text-emerald-300"
+                    : "border-border bg-background/55 text-muted-foreground hover:bg-accent hover:text-foreground dark:bg-input/20"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    onlyOnSale
+                      ? "bg-emerald-600 dark:bg-emerald-400"
+                      : "bg-emerald-500/70"
+                  }`}
+                />
+                On Sale Now
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOnlyWithHistory((v) => !v)}
+                aria-pressed={onlyWithHistory}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition cursor-pointer ${
+                  onlyWithHistory
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border bg-background/55 text-muted-foreground hover:bg-accent hover:text-foreground dark:bg-input/20"
+                }`}
+              >
+                <History className="h-3.5 w-3.5" />
+                Has Sale History
+              </button>
+
+              {subscribedIds.size > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setOnlySubscribed((v) => !v)}
+                  aria-pressed={onlySubscribed}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition cursor-pointer ${
+                    onlySubscribed
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background/55 text-muted-foreground hover:bg-accent hover:text-foreground dark:bg-input/20"
+                  }`}
+                >
+                  <Bell className="h-3.5 w-3.5" />
+                  My Alerts ({subscribedIds.size})
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground">
+              <span className="tabular-nums">
                 Showing{" "}
                 <strong className="text-foreground">
                   {filteredTanks.length}
-                </strong>{" "}
-                tanks
+                </strong>
+                {hasActiveFilters && (
+                  <span> / {initialTanks.length}</span>
+                )}
               </span>
+
+              <Button
+                type="button"
+                variant={hasActiveFilters ? "secondary" : "outline"}
+                size="sm"
+                onClick={resetAllFilters}
+                disabled={!hasActiveFilters}
+                className="h-7 px-2.5 text-xs gap-1.5"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Reset
+              </Button>
+
               <Select
                 value={`${sortField}:${sortDir}`}
                 onValueChange={(v) => {
@@ -697,7 +851,7 @@ npm run check:offers`}
                   setSortDir(d);
                 }}
               >
-                <SelectTrigger className="h-8 w-[210px] text-xs">
+                <SelectTrigger className="h-7 w-[200px] text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

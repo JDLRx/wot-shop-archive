@@ -3,6 +3,7 @@
 import { memo } from "react";
 import Link from "next/link";
 import { Bell, Check, Clock, ExternalLink, History } from "lucide-react";
+import { NationFlag, TankClassIcon } from "@/components/WotIcons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TableCell, TableRow } from "@/components/ui/table";
@@ -89,8 +90,9 @@ export const TankRow = memo(function TankRow({
                 {tank.name}
               </Link>
             </div>
-            <div className="text-xs text-muted-foreground">
-              {formatTankType(tank.type)}
+            <div className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+              <TankClassIcon type={tank.type} className="h-3 w-3 opacity-80" />
+              <span>{formatTankType(tank.type)}</span>
             </div>
           </div>
         </div>
@@ -101,6 +103,7 @@ export const TankRow = memo(function TankRow({
           <Badge variant="secondary" className="font-mono border-border/70">
             {TIER_ROMAN[tank.tier] ?? tank.tier}
           </Badge>
+          <NationFlag nation={tank.nation} className="h-[13px] w-[19px]" />
           <span className="text-muted-foreground">
             {formatNation(tank.nation)}
           </span>

@@ -52,6 +52,7 @@ export const TIER_ROMAN: Record<number, string> = {
   8: "VIII",
   9: "IX",
   10: "X",
+  11: "XI",
 };
 
 export const NATION_LABELS: Record<string, string> = {
