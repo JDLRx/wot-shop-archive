@@ -2,7 +2,15 @@
 
 import { memo } from "react";
 import Link from "next/link";
-import { Bell, Check, Clock, ExternalLink, History } from "lucide-react";
+import {
+  Bell,
+  BellOff,
+  Check,
+  Clock,
+  ExternalLink,
+  History,
+  Info,
+} from "lucide-react";
 import { NationFlag, TankClassIcon } from "@/components/WotIcons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,6 +18,8 @@ import { TableCell, TableRow } from "@/components/ui/table";
 import {
   formatNation,
   formatTankType,
+  getTankAcquisitionInfo,
+  type TankAcquisitionInfo,
   TIER_ROMAN,
 } from "@/lib/normalize";
 import type { TankWithSaleSummary } from "@/lib/queries";
@@ -41,6 +51,21 @@ interface TankRowProps {
   onOpenSubscribe: (tank: TankWithSaleSummary) => void;
 }
 
+function getAcquisitionBadgeClasses(tone: TankAcquisitionInfo["tone"]): string {
+  switch (tone) {
+    case "amber":
+      return "border-amber-700/30 bg-amber-600/10 text-amber-800 dark:border-amber-400/30 dark:bg-amber-400/15 dark:text-amber-300";
+    case "indigo":
+      return "border-indigo-700/30 bg-indigo-600/10 text-indigo-800 dark:border-indigo-400/30 dark:bg-indigo-400/15 dark:text-indigo-300";
+    case "sky":
+      return "border-sky-700/30 bg-sky-600/10 text-sky-800 dark:border-sky-400/30 dark:bg-sky-400/15 dark:text-sky-300";
+    case "violet":
+      return "border-violet-700/30 bg-violet-600/10 text-violet-800 dark:border-violet-400/30 dark:bg-violet-400/15 dark:text-violet-300";
+    case "teal":
+      return "border-teal-700/30 bg-teal-600/10 text-teal-800 dark:border-teal-400/30 dark:bg-teal-400/15 dark:text-teal-300";
+  }
+}
+
 export const TankRow = memo(function TankRow({
   item,
   isSubscribed,
@@ -56,6 +81,9 @@ export const TankRow = memo(function TankRow({
     lastSoldDateStr,
     activeUntilStr,
   } = item;
+  const acquisition = getTankAcquisitionInfo(tank.tankId);
+  const alertsDisabled = Boolean(acquisition?.disableAlerts);
+  const isBattlePassSale = tank.lastSale?.channel === "battle_pass";
 
   return (
     <TableRow className="tank-row">
@@ -130,6 +158,18 @@ export const TankRow = memo(function TankRow({
               </div>
             )}
           </div>
+        ) : acquisition ? (
+          <div className="space-y-1" title={acquisition.howToGet}>
+            <Badge
+              variant="outline"
+              className={`px-1.5 py-0 text-[10px] font-semibold leading-4 ${getAcquisitionBadgeClasses(acquisition.tone)}`}
+            >
+              {acquisition.badgeLabel}
+            </Badge>
+            <div className="text-xs text-muted-foreground">
+              {acquisition.badgeSublabel}
+            </div>
+          </div>
         ) : lastSoldDateStr ? (
           <div>
             <div className="font-medium text-foreground">
@@ -148,53 +188,89 @@ export const TankRow = memo(function TankRow({
 
       <TableCell className="max-w-[200px]">
         <div className="space-y-0.5 overflow-hidden">
-          {price.primary ? (
-            <div className="flex items-baseline gap-1.5 min-w-0">
-              <span
-                title={price.primary}
-                className={
-                  price.isBaseEstimate
-                    ? "truncate text-base font-semibold tracking-tight tabular-nums text-foreground/85"
-                    : "truncate text-lg font-bold tracking-tight tabular-nums text-foreground"
-                }
-              >
-                {price.primary}
+          {acquisition && !tank.isOnSaleNow ? (
+            <>
+              <span className="block truncate text-sm font-semibold text-foreground/90">
+                {acquisition.costLabel}
               </span>
-              {price.unit && (
-                <span className="shrink-0 text-xs font-medium text-muted-foreground">
-                  {price.unit}
+              <div
+                title={acquisition.howToGet}
+                className="truncate text-xs text-muted-foreground"
+              >
+                {acquisition.locationLabel}
+              </div>
+            </>
+          ) : (
+            <>
+              {price.primary ? (
+                <div className="flex items-baseline gap-1.5 min-w-0">
+                  <span
+                    title={price.primary}
+                    className={
+                      price.isBaseEstimate
+                        ? "truncate text-base font-semibold tracking-tight tabular-nums text-foreground/85"
+                        : "truncate text-lg font-bold tracking-tight tabular-nums text-foreground"
+                    }
+                  >
+                    {price.primary}
+                  </span>
+                  {price.unit && (
+                    <span className="shrink-0 text-xs font-medium text-muted-foreground">
+                      {price.unit}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <span className="text-sm font-medium text-muted-foreground">
+                  —
                 </span>
               )}
-            </div>
-          ) : (
-            <span className="text-sm font-medium text-muted-foreground">—</span>
+              <div
+                title={price.sublabel}
+                className="flex items-center gap-1.5 truncate text-xs text-muted-foreground"
+              >
+                {isBattlePassSale ? (
+                  <Badge
+                    variant="outline"
+                    className="border-amber-700/30 bg-amber-600/10 px-1.5 py-0 text-[10px] font-semibold leading-4 text-amber-800 dark:border-amber-400/30 dark:bg-amber-400/15 dark:text-amber-300"
+                  >
+                    Battle Pass
+                  </Badge>
+                ) : (
+                  <span className="truncate">{price.sublabel}</span>
+                )}
+              </div>
+            </>
           )}
-          <div
-            title={price.sublabel}
-            className="truncate text-xs text-muted-foreground"
-          >
-            {price.sublabel}
-          </div>
         </div>
       </TableCell>
 
       <TableCell className="whitespace-nowrap">
-        <span
-          className={
-            tank.watchersCount > 0
-              ? "inline-flex items-center gap-1.5 text-sm font-semibold tabular-nums text-foreground"
-              : "inline-flex items-center gap-1.5 text-sm tabular-nums text-muted-foreground/60"
-          }
-          title={`${tank.watchersCount} active alert subscriber(s)`}
-        >
-          <Bell className="h-3.5 w-3.5" />
-          {tank.watchersCount}
-        </span>
+        {alertsDisabled ? (
+          <span
+            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground/60"
+            title={acquisition?.disabledReason}
+          >
+            —
+          </span>
+        ) : (
+          <span
+            className={
+              tank.watchersCount > 0
+                ? "inline-flex items-center gap-1.5 text-sm font-semibold tabular-nums text-foreground"
+                : "inline-flex items-center gap-1.5 text-sm tabular-nums text-muted-foreground/60"
+            }
+            title={`${tank.watchersCount} active alert subscriber(s)`}
+          >
+            <Bell className="h-3.5 w-3.5" />
+            {tank.watchersCount}
+          </span>
+        )}
       </TableCell>
 
       <TableCell className="text-right whitespace-nowrap">
         <div className="inline-flex items-center gap-1.5">
-          {safeOfferUrl && (
+          {safeOfferUrl && !alertsDisabled && (
             <Button variant="ghost" size="sm" className="px-2" asChild>
               <a
                 href={safeOfferUrl}
@@ -214,11 +290,33 @@ export const TankRow = memo(function TankRow({
             className="px-2.5"
             onClick={() => onOpenHistory(tank)}
           >
-            <History className="h-3.5 w-3.5" />
-            History
-            {tank.saleCount > 0 ? ` (${tank.saleCount})` : ""}
+            {alertsDisabled ? (
+              <>
+                <Info className="h-3.5 w-3.5" />
+                How to Get
+              </>
+            ) : (
+              <>
+                <History className="h-3.5 w-3.5" />
+                History
+                {tank.saleCount > 0 ? ` (${tank.saleCount})` : ""}
+              </>
+            )}
           </Button>
-          {isSubscribed ? (
+          {alertsDisabled ? (
+            <span title={acquisition?.disabledReason} className="inline-flex">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled
+                className="px-2.5"
+              >
+                <BellOff className="h-3.5 w-3.5" />
+                Not Sold
+              </Button>
+            </span>
+          ) : isSubscribed ? (
             <Button
               type="button"
               variant="secondary"
@@ -276,6 +374,9 @@ export const TankMobileCard = memo(function TankMobileCard({
     lastSoldDateStr,
     activeUntilStr,
   } = item;
+  const acquisition = getTankAcquisitionInfo(tank.tankId);
+  const alertsDisabled = Boolean(acquisition?.disableAlerts);
+  const isBattlePassSale = tank.lastSale?.channel === "battle_pass";
 
   return (
     <div className="tank-row rounded-xl border bg-card p-3.5 space-y-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none">
@@ -341,16 +442,36 @@ export const TankMobileCard = memo(function TankMobileCard({
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
             ON SALE
           </Badge>
+        ) : acquisition ? (
+          <Badge
+            variant="outline"
+            className={`shrink-0 px-1.5 py-0 text-[10px] font-semibold leading-4 ${getAcquisitionBadgeClasses(acquisition.tone)}`}
+          >
+            {acquisition.badgeLabel}
+          </Badge>
+        ) : isBattlePassSale ? (
+          <Badge
+            variant="outline"
+            className="shrink-0 border-amber-700/30 bg-amber-600/10 px-1.5 py-0 text-[10px] font-semibold leading-4 text-amber-800 dark:border-amber-400/30 dark:bg-amber-400/15 dark:text-amber-300"
+          >
+            Battle Pass
+          </Badge>
         ) : null}
       </div>
 
-      {/* Middle row: Last Sold + Price */}
+      {/* Middle row: Last Sold / Availability + Price */}
       <div className="grid grid-cols-2 gap-2 rounded-lg border border-border/70 bg-background/45 dark:bg-muted/25 px-3 py-2">
         <div className="min-w-0">
-          <div className="text-[11px] text-muted-foreground">Last Sold</div>
+          <div className="text-[11px] text-muted-foreground">
+            {acquisition ? "Availability" : "Last Sold"}
+          </div>
           {tank.isOnSaleNow && tank.lastSale ? (
             <div className="truncate text-xs font-medium text-foreground mt-0.5">
               {activeUntilStr ?? "Active now"}
+            </div>
+          ) : acquisition ? (
+            <div className="text-xs font-medium text-foreground mt-0.5">
+              {acquisition.badgeSublabel}
             </div>
           ) : lastSoldDateStr ? (
             <div className="mt-0.5">
@@ -369,43 +490,67 @@ export const TankMobileCard = memo(function TankMobileCard({
         </div>
 
         <div className="min-w-0 text-right">
-          <div className="text-[11px] text-muted-foreground">Price</div>
-          {price.primary ? (
-            <div className="mt-0.5 flex items-baseline justify-end gap-1">
-              <span className="truncate text-sm font-bold tabular-nums text-foreground">
-                {price.primary}
-              </span>
-              {price.unit && (
-                <span className="text-[11px] font-medium text-muted-foreground">
-                  {price.unit}
-                </span>
-              )}
-            </div>
-          ) : (
-            <div className="text-xs text-muted-foreground mt-0.5">—</div>
-          )}
-          <div className="truncate text-[11px] text-muted-foreground">
-            {price.sublabel}
+          <div className="text-[11px] text-muted-foreground">
+            {acquisition ? "How to Get" : "Price"}
           </div>
+          {acquisition && !tank.isOnSaleNow ? (
+            <>
+              <div className="text-xs font-semibold text-foreground mt-0.5">
+                {acquisition.costLabel}
+              </div>
+              <div className="truncate text-[11px] text-muted-foreground">
+                {acquisition.locationLabel}
+              </div>
+            </>
+          ) : (
+            <>
+              {price.primary ? (
+                <div className="mt-0.5 flex items-baseline justify-end gap-1">
+                  <span className="truncate text-sm font-bold tabular-nums text-foreground">
+                    {price.primary}
+                  </span>
+                  {price.unit && (
+                    <span className="text-[11px] font-medium text-muted-foreground">
+                      {price.unit}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="text-xs text-muted-foreground mt-0.5">—</div>
+              )}
+              <div className="truncate text-[11px] text-muted-foreground">
+                {price.sublabel}
+              </div>
+            </>
+          )}
         </div>
       </div>
 
       {/* Bottom row: Watchers + Actions */}
       <div className="flex items-center justify-between gap-2">
-        <span
-          className={
-            tank.watchersCount > 0
-              ? "inline-flex items-center gap-1 text-xs font-semibold tabular-nums text-foreground"
-              : "inline-flex items-center gap-1 text-xs tabular-nums text-muted-foreground/70"
-          }
-          title={`${tank.watchersCount} active alert subscriber(s)`}
-        >
-          <Bell className="h-3.5 w-3.5" />
-          {tank.watchersCount}
-        </span>
+        {alertsDisabled ? (
+          <span
+            className="text-[11px] text-muted-foreground"
+            title={acquisition?.disabledReason}
+          >
+            In-game reward
+          </span>
+        ) : (
+          <span
+            className={
+              tank.watchersCount > 0
+                ? "inline-flex items-center gap-1 text-xs font-semibold tabular-nums text-foreground"
+                : "inline-flex items-center gap-1 text-xs tabular-nums text-muted-foreground/70"
+            }
+            title={`${tank.watchersCount} active alert subscriber(s)`}
+          >
+            <Bell className="h-3.5 w-3.5" />
+            {tank.watchersCount}
+          </span>
+        )}
 
         <div className="flex items-center gap-1.5">
-          {safeOfferUrl && (
+          {safeOfferUrl && !alertsDisabled && (
             <Button variant="ghost" size="sm" className="h-8 px-2" asChild>
               <a
                 href={safeOfferUrl}
@@ -424,10 +569,31 @@ export const TankMobileCard = memo(function TankMobileCard({
             className="h-8 px-2.5 text-xs"
             onClick={() => onOpenHistory(tank)}
           >
-            <History className="h-3.5 w-3.5" />
-            History{tank.saleCount > 0 ? ` (${tank.saleCount})` : ""}
+            {alertsDisabled ? (
+              <>
+                <Info className="h-3.5 w-3.5" />
+                How to Get
+              </>
+            ) : (
+              <>
+                <History className="h-3.5 w-3.5" />
+                History{tank.saleCount > 0 ? ` (${tank.saleCount})` : ""}
+              </>
+            )}
           </Button>
-          {isSubscribed ? (
+          {alertsDisabled ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled
+              className="h-8 px-2.5 text-xs"
+              title={acquisition?.disabledReason}
+            >
+              <BellOff className="h-3.5 w-3.5" />
+              Not Sold
+            </Button>
+          ) : isSubscribed ? (
             <Button
               type="button"
               variant="secondary"

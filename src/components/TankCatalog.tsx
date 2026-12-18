@@ -25,6 +25,7 @@ import {
   Copy,
   ExternalLink,
   History,
+  Info,
   Loader2,
   MailCheck,
   RotateCcw,
@@ -82,6 +83,8 @@ import {
   formatRelativeDays,
   formatRelativeTime,
   formatTankType,
+  getTankAcquisitionInfo,
+  isBattlePassTokenTank,
   NATION_LABELS,
   sanitizeHttpUrl,
   TIER_ROMAN,
@@ -111,6 +114,33 @@ interface TankHistoryEntry {
 
 type SortField = "lastSold" | "price" | "watchers" | "tier" | "name";
 type SortDir = "asc" | "desc";
+type SourceFilter = "all" | "shop" | "battle_pass" | "event" | "rewards";
+
+const VALID_SOURCE_FILTERS = new Set<SourceFilter>([
+  "all",
+  "shop",
+  "battle_pass",
+  "event",
+  "rewards",
+]);
+
+function getTankSourceGroup(
+  tank: TankWithSaleSummary
+): Exclude<SourceFilter, "all"> {
+  const acquisition = getTankAcquisitionInfo(tank.tankId);
+  if (acquisition) {
+    return acquisition.source === "battle_pass_tokens"
+      ? "battle_pass"
+      : "rewards";
+  }
+  const ch = tank.lastSale?.channel;
+  if (ch === "battle_pass") return "battle_pass";
+  if (ch === "event") return "event";
+  if (!tank.lastSale && isBattlePassTokenTank(tank.tankId)) {
+    return "battle_pass";
+  }
+  return "shop";
+}
 
 const PAGE_SIZE = 50;
 const LAST_EMAIL_STORAGE_KEY = "wotalerts_last_email";
@@ -314,6 +344,7 @@ export function TankCatalog({
   const [onlyOnSale, setOnlyOnSale] = useState(false);
   const [onlyWithHistory, setOnlyWithHistory] = useState(false);
   const [onlySubscribed, setOnlySubscribed] = useState(false);
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
   const [sortField, setSortField] = useState<SortField>("lastSold");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [currentPage, setCurrentPage] = useState(1);
@@ -321,10 +352,26 @@ export function TankCatalog({
   const urlHydratedRef = useRef(false);
   const catalogTopRef = useRef<HTMLDivElement | null>(null);
 
-  const onSaleCount = useMemo(
-    () => initialTanks.filter((t) => t.isOnSaleNow).length,
-    [initialTanks]
-  );
+  const { onSaleCount, battlePassCount, eventCount, rewardsCount } =
+    useMemo(() => {
+      let onSale = 0;
+      let bp = 0;
+      let ev = 0;
+      let rewards = 0;
+      for (const t of initialTanks) {
+        if (t.isOnSaleNow) onSale++;
+        const group = getTankSourceGroup(t);
+        if (group === "battle_pass") bp++;
+        else if (group === "event") ev++;
+        else if (group === "rewards") rewards++;
+      }
+      return {
+        onSaleCount: onSale,
+        battlePassCount: bp,
+        eventCount: ev,
+        rewardsCount: rewards,
+      };
+    }, [initialTanks]);
 
   const availableTiers = useMemo(() => {
     const tierSet = new Set<number>([2, 3, 4, 5, 6, 7, 8, 9, 10]);
@@ -371,7 +418,8 @@ export function TankCatalog({
     selectedTypes.size > 0 ||
     onlyOnSale ||
     onlyWithHistory ||
-    onlySubscribed;
+    onlySubscribed ||
+    sourceFilter !== "all";
 
   function resetAllFilters() {
     setSearch("");
@@ -381,6 +429,7 @@ export function TankCatalog({
     setOnlyOnSale(false);
     setOnlyWithHistory(false);
     setOnlySubscribed(false);
+    setSourceFilter("all");
     setCurrentPage(1);
   }
 
@@ -444,6 +493,11 @@ export function TankCatalog({
     if (params.get("history") === "1") setOnlyWithHistory(true);
     if (params.get("alerts") === "1" && ids.length > 0) setOnlySubscribed(true);
 
+    const sourceParam = params.get("source") as SourceFilter | null;
+    if (sourceParam && VALID_SOURCE_FILTERS.has(sourceParam)) {
+      setSourceFilter(sourceParam);
+    }
+
     const sortParam = params.get("sort");
     if (sortParam && sortParam.includes(":")) {
       const [f, d] = sortParam.split(":");
@@ -488,6 +542,7 @@ export function TankCatalog({
     if (onlyOnSale) params.set("sale", "1");
     if (onlyWithHistory) params.set("history", "1");
     if (onlySubscribed) params.set("alerts", "1");
+    if (sourceFilter !== "all") params.set("source", sourceFilter);
     if (!(sortField === "lastSold" && sortDir === "desc")) {
       params.set("sort", `${sortField}:${sortDir}`);
     }
@@ -506,6 +561,7 @@ export function TankCatalog({
     onlyOnSale,
     onlyWithHistory,
     onlySubscribed,
+    sourceFilter,
     sortField,
     sortDir,
     currentPage,
@@ -590,6 +646,8 @@ export function TankCatalog({
       if (onlyOnSale && !t.isOnSaleNow) return false;
       if (onlyWithHistory && t.saleCount === 0) return false;
       if (onlySubscribed && !subscribedIds.has(t.tankId)) return false;
+      if (sourceFilter !== "all" && getTankSourceGroup(t) !== sourceFilter)
+        return false;
       return true;
     });
 
@@ -663,6 +721,7 @@ export function TankCatalog({
     onlyOnSale,
     onlyWithHistory,
     onlySubscribed,
+    sourceFilter,
     subscribedIds,
     sortField,
     sortDir,
@@ -680,10 +739,90 @@ export function TankCatalog({
     [safePage, totalPages]
   );
 
-  function goToPage(page: number) {
+  function goToPage(page: number, scrollToTop = true) {
     const clamped = Math.max(1, Math.min(page, totalPages));
     setCurrentPage(clamped);
-    catalogTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (scrollToTop) {
+      catalogTopRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }
+  }
+
+  function renderPaginationControls(scrollToTop: boolean) {
+    return (
+      <div className="inline-flex items-center gap-0.5 rounded-md border border-border/80 bg-background/55 dark:bg-input/20 p-0.5">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => goToPage(1, scrollToTop)}
+          disabled={safePage === 1}
+          aria-label="First page"
+          className="h-6 w-6 p-0"
+        >
+          <ChevronsLeft className="h-3.5 w-3.5" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => goToPage(safePage - 1, scrollToTop)}
+          disabled={safePage === 1}
+          aria-label="Previous page"
+          className="h-6 w-6 p-0"
+        >
+          <ChevronLeft className="h-3.5 w-3.5" />
+        </Button>
+
+        {paginationItems.map((entry, idx) =>
+          entry === "ellipsis" ? (
+            <span
+              key={`ellipsis-${idx}`}
+              className="px-1.5 text-xs text-muted-foreground select-none"
+            >
+              …
+            </span>
+          ) : (
+            <Button
+              key={entry}
+              type="button"
+              variant={entry === safePage ? "default" : "ghost"}
+              size="sm"
+              onClick={() => goToPage(entry, scrollToTop)}
+              aria-current={entry === safePage ? "page" : undefined}
+              className="h-6 min-w-[26px] px-1.5 text-xs tabular-nums"
+            >
+              {entry}
+            </Button>
+          )
+        )}
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => goToPage(safePage + 1, scrollToTop)}
+          disabled={safePage === totalPages}
+          aria-label="Next page"
+          className="h-6 w-6 p-0"
+        >
+          <ChevronRight className="h-3.5 w-3.5" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => goToPage(totalPages, scrollToTop)}
+          disabled={safePage === totalPages}
+          aria-label="Last page"
+          className="h-6 w-6 p-0"
+        >
+          <ChevronsRight className="h-3.5 w-3.5" />
+        </Button>
+      </div>
+    );
   }
 
   async function handleCopyTankLink(slug: string) {
@@ -1014,9 +1153,68 @@ npm run check:offers`}
             </div>
           </div>
 
-          {/* Row 2: Quick Status Toggles + Result Count + Reset + Sort */}
+          {/* Row 2: Source Separation Tabs + Quick Status Toggles + Result Count + Reset + Sort */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-2.5">
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Separated catalog source tabs: Shop vs Battle Pass vs Special Events */}
+              <div
+                role="group"
+                aria-label="Filter by availability source"
+                className="inline-flex items-center gap-0.5 rounded-md border border-border/80 bg-background/55 dark:bg-input/20 p-0.5"
+              >
+                {(
+                  [
+                    { key: "all", label: "All" },
+                    { key: "shop", label: "Shop & Gold" },
+                    {
+                      key: "battle_pass",
+                      label:
+                        battlePassCount > 0
+                          ? `Battle Pass (${battlePassCount})`
+                          : "Battle Pass",
+                    },
+                    {
+                      key: "event",
+                      label:
+                        eventCount > 0 ? `Events (${eventCount})` : "Events",
+                    },
+                    {
+                      key: "rewards",
+                      label:
+                        rewardsCount > 0
+                          ? `In-Game Rewards (${rewardsCount})`
+                          : "In-Game Rewards",
+                    },
+                  ] as const
+                ).map((tab) => {
+                  const active = sourceFilter === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => {
+                        setSourceFilter(tab.key);
+                        setCurrentPage(1);
+                      }}
+                      aria-pressed={active}
+                      className={`inline-flex h-6 items-center rounded-[4px] px-2 text-xs font-medium transition cursor-pointer ${
+                        active
+                          ? tab.key === "battle_pass"
+                            ? "bg-amber-600/15 text-amber-800 ring-1 ring-amber-700/30 dark:bg-amber-400/20 dark:text-amber-300 dark:ring-amber-400/35"
+                            : tab.key === "rewards"
+                              ? "bg-indigo-600/15 text-indigo-800 ring-1 ring-indigo-700/30 dark:bg-indigo-400/20 dark:text-indigo-300 dark:ring-indigo-400/35"
+                              : "bg-primary text-primary-foreground shadow-xs"
+                          : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="hidden sm:block h-4 w-px bg-border shrink-0" />
+
               <button
                 type="button"
                 onClick={() => {
@@ -1142,6 +1340,26 @@ npm run check:offers`}
               </Select>
             </div>
           </div>
+
+          {/* Row 3 (when paginated): Top pagination right inside the filter bar */}
+          {totalPages > 1 && (
+            <nav
+              aria-label="Top catalog pagination"
+              className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5"
+            >
+              <span className="text-xs text-muted-foreground tabular-nums">
+                Page{" "}
+                <strong className="text-foreground">{safePage}</strong> of{" "}
+                <strong className="text-foreground">{totalPages}</strong>{" "}
+                <span className="hidden sm:inline">
+                  (tanks {(safePage - 1) * PAGE_SIZE + 1}–
+                  {Math.min(safePage * PAGE_SIZE, filteredTanks.length)} of{" "}
+                  {filteredTanks.length})
+                </span>
+              </span>
+              {renderPaginationControls(false)}
+            </nav>
+          )}
         </CardContent>
       </Card>
 
@@ -1305,10 +1523,10 @@ npm run check:offers`}
           </Table>
         </Card>
 
-        {/* Pagination controls (cuts initial DOM & HTML payload by ~90%) */}
+        {/* Bottom pagination controls */}
         {totalPages > 1 && (
           <nav
-            aria-label="Catalog pagination"
+            aria-label="Bottom catalog pagination"
             className="flex flex-wrap items-center justify-between gap-3 pt-1"
           >
             <span className="text-xs text-muted-foreground tabular-nums">
@@ -1324,76 +1542,7 @@ npm run check:offers`}
               tanks
             </span>
 
-            <div className="inline-flex items-center gap-1 rounded-lg border bg-card p-1">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => goToPage(1)}
-                disabled={safePage === 1}
-                aria-label="First page"
-                className="h-7 w-7 p-0"
-              >
-                <ChevronsLeft className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => goToPage(safePage - 1)}
-                disabled={safePage === 1}
-                aria-label="Previous page"
-                className="h-7 w-7 p-0"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </Button>
-
-              {paginationItems.map((entry, idx) =>
-                entry === "ellipsis" ? (
-                  <span
-                    key={`ellipsis-${idx}`}
-                    className="px-1.5 text-xs text-muted-foreground select-none"
-                  >
-                    …
-                  </span>
-                ) : (
-                  <Button
-                    key={entry}
-                    type="button"
-                    variant={entry === safePage ? "default" : "ghost"}
-                    size="sm"
-                    onClick={() => goToPage(entry)}
-                    aria-current={entry === safePage ? "page" : undefined}
-                    className="h-7 min-w-[28px] px-2 text-xs tabular-nums"
-                  >
-                    {entry}
-                  </Button>
-                )
-              )}
-
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => goToPage(safePage + 1)}
-                disabled={safePage === totalPages}
-                aria-label="Next page"
-                className="h-7 w-7 p-0"
-              >
-                <ChevronRight className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => goToPage(totalPages)}
-                disabled={safePage === totalPages}
-                aria-label="Last page"
-                className="h-7 w-7 p-0"
-              >
-                <ChevronsRight className="h-3.5 w-3.5" />
-              </Button>
-            </div>
+            {renderPaginationControls(true)}
           </nav>
         )}
       </div>
@@ -1607,15 +1756,43 @@ npm run check:offers`}
           </DialogHeader>
 
           <div className="space-y-3 pt-1">
+            {historyTank &&
+              (() => {
+                const acq = getTankAcquisitionInfo(historyTank.tankId);
+                if (!acq) return null;
+                return (
+                  <div className="rounded-lg border border-indigo-500/30 bg-indigo-500/8 dark:bg-indigo-400/10 p-4 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Info className="h-4 w-4 text-indigo-700 dark:text-indigo-300 shrink-0" />
+                      <span className="text-sm font-semibold text-foreground">
+                        How to get {historyTank.name}
+                      </span>
+                      <Badge variant="secondary" className="text-[10px]">
+                        {acq.locationLabel}
+                      </Badge>
+                    </div>
+                    <p className="text-xs leading-relaxed text-foreground/85">
+                      {acq.howToGet}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Email restock alerts are disabled for this vehicle because
+                      it is obtained in-game rather than rotated in the Premium
+                      Shop.
+                    </p>
+                  </div>
+                );
+              })()}
             {historyLoading ? (
               <div className="py-8 text-center text-sm text-muted-foreground">
                 Loading sale history...
               </div>
             ) : historyRows.length === 0 ? (
-              <div className="rounded-lg border bg-muted/40 p-5 text-center text-sm text-muted-foreground">
-                No sales recorded for this tank yet. Subscribe to be alerted the
-                next time it appears.
-              </div>
+              historyTank && getTankAcquisitionInfo(historyTank.tankId) ? null : (
+                <div className="rounded-lg border bg-muted/40 p-5 text-center text-sm text-muted-foreground">
+                  No sales recorded for this tank yet. Subscribe to be alerted
+                  the next time it appears.
+                </div>
+              )
             ) : (
               historyRows.map((row) => {
                 const formattedPrice = formatHistoryPrice(row);

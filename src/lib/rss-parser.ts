@@ -28,6 +28,7 @@ export interface ParsedOfferArticle {
     | "ingame_gold"
     | "auction"
     | "trade_in"
+    | "battle_pass"
     | "event"
     | "other";
   cleanBodyText: string;
@@ -291,6 +292,14 @@ function detectChannelHint(
   const lower = text.toLowerCase();
   if (/\btrade[- ]?in\b/.test(lower)) return "trade_in";
   if (/\bauction\b/.test(lower)) return "auction";
+  if (
+    /\bbattle pass\b/.test(lower) &&
+    /\b(special chapter|improved pass|bundle|bundles|chapter|stage)\b/.test(
+      lower
+    )
+  ) {
+    return "battle_pass";
+  }
   if (
     /\b(spend your gold|for gold|in-game store|in-game shop|available for gold)\b/.test(
       lower

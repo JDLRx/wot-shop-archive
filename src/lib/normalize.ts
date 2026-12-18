@@ -82,9 +82,336 @@ export const CHANNEL_LABELS: Record<string, string> = {
   ingame_gold: "In-Game Gold",
   auction: "Auction",
   trade_in: "Trade-In",
+  battle_pass: "Battle Pass",
   event: "Special Event",
   other: "Other",
 };
+
+/**
+ * Tier IX vehicles obtained permanently via the in-game Battle Pass Token Store
+ * rather than direct Premium Shop or Gold sales.
+ */
+export const BATTLE_PASS_TOKEN_TANK_IDS = new Set<number>([
+  61729, // AE Phase I
+  10289, // BZ-58-2
+  60481, // Char Futur 4
+  60497, // Cobra
+  32833, // ERAC 105 Proto
+  32769, // K-91-PT
+  25873, // KPz 3 Projekt 07 HK
+  46353, // Kunze Panzer
+  43073, // Lorraine 50 t
+  66305, // Object 265T
+  44545, // Object 777 Version II
+  33569, // TS-60
+  60785, // TT-130M
+]);
+
+export function isBattlePassTokenTank(tankId: number): boolean {
+  return BATTLE_PASS_TOKEN_TANK_IDS.has(tankId);
+}
+
+/**
+ * Tanks that cannot be obtained or permanently unlocked on WoT EU in any way
+ * (tester exclusives, retired regional/referral promos, past one-time login gifts).
+ * Frontline ("FL") and similar mode rental clones are additionally matched by name.
+ */
+export const UNACHIEVABLE_TANK_IDS = new Set<number>([
+  51201, // KV-220-2 Beta Test
+  54033, // Pz.Kpfw. V/IV Alpha
+  38401, // T-44-100 Igrovoy (regional ISP rental)
+  53793, // T95E2 (retired Referral Program 1.0 exclusive)
+  50465, // Patton the Tank (one-time Holiday Ops 2024 gift)
+  21585, // GSOR the TANK (one-time Holiday Ops 2025 gift)
+  34817, // Object 283 (one-time Holiday Ops 2023 token dispenser exclusive)
+]);
+
+const MODE_RENTAL_SUFFIX_RE = /\s+(?:FL|7x7|IGR|CL)$/i;
+const TESTER_EXCLUSIVE_RE = /\b(?:alpha|beta test)\b/i;
+
+/**
+ * Returns true if a vehicle is a mode-only rental clone or permanently
+ * unachievable exclusive that should be excluded from the public catalog.
+ */
+export function isUnachievableTank(tankId: number, name: string): boolean {
+  if (UNACHIEVABLE_TANK_IDS.has(tankId)) return true;
+  const trimmed = name.trim();
+  if (MODE_RENTAL_SUFFIX_RE.test(trimmed)) return true;
+  if (TESTER_EXCLUSIVE_RE.test(trimmed)) return true;
+  return false;
+}
+
+export type AcquisitionSourceKey =
+  | "battle_pass_tokens"
+  | "personal_missions"
+  | "bond_store"
+  | "onslaught_shop"
+  | "onslaught_annual"
+  | "clan_wars"
+  | "well_deserved"
+  | "wot_plus";
+
+export interface TankAcquisitionInfo {
+  source: AcquisitionSourceKey;
+  /** Compact uppercase badge in the Last Sold / Availability column */
+  badgeLabel: string;
+  /** Short subtitle under the badge */
+  badgeSublabel: string;
+  /** Short currency/requirement label in the Price column */
+  costLabel: string;
+  /** Short location label under cost */
+  locationLabel: string;
+  /** Plain-English guide shown on the tank page and How to Get modal */
+  howToGet: string;
+  /** Tooltip / short explanation for why shop restock alerts are disabled */
+  disabledReason: string;
+  /** Visual accent tone for badges */
+  tone: "amber" | "indigo" | "sky" | "violet" | "teal";
+  /** True when the vehicle is permanently obtained in-game (shop alerts disabled) */
+  disableAlerts: boolean;
+}
+
+const ACQUISITION_TEMPLATES: Record<
+  | "bp_tokens"
+  | "pm_c1"
+  | "pm_c2"
+  | "pm_c3"
+  | "bond_store"
+  | "onslaught_shop"
+  | "onslaught_annual"
+  | "clan_wars"
+  | "well_deserved"
+  | "wot_plus",
+  TankAcquisitionInfo
+> = {
+  bp_tokens: {
+    source: "battle_pass_tokens",
+    badgeLabel: "BP TOKENS",
+    badgeSublabel: "Token Store",
+    costLabel: "BP Tokens",
+    locationLabel: "Battle Pass Store",
+    howToGet:
+      "Permanently available in-game in the Battle Pass Token Store. Earn Battle Pass Tokens during seasonal chapters and exchange them under Store → Battle Pass.",
+    disabledReason:
+      "Not sold in the Premium Shop — permanently available in the Battle Pass Token Store.",
+    tone: "amber",
+    disableAlerts: true,
+  },
+  pm_c1: {
+    source: "personal_missions",
+    badgeLabel: "MISSIONS",
+    badgeSublabel: "Campaign 1",
+    costLabel: "Free Reward",
+    locationLabel: "Personal Missions",
+    howToGet:
+      "Permanently earnable in-game by completing Campaign 1 ('The Long-Awaited Backup') in the Campaigns tab. It is never sold in the Premium Shop.",
+    disabledReason:
+      "Not sold in the shop — earned permanently through Personal Missions (Campaign 1).",
+    tone: "indigo",
+    disableAlerts: true,
+  },
+  pm_c2: {
+    source: "personal_missions",
+    badgeLabel: "MISSIONS",
+    badgeSublabel: "Campaign 2",
+    costLabel: "Free Reward",
+    locationLabel: "Personal Missions",
+    howToGet:
+      "Permanently earnable in-game by completing Campaign 2 ('The Second Front') in the Campaigns tab. It is never sold in the Premium Shop.",
+    disabledReason:
+      "Not sold in the shop — earned permanently through Personal Missions (Campaign 2).",
+    tone: "indigo",
+    disableAlerts: true,
+  },
+  pm_c3: {
+    source: "personal_missions",
+    badgeLabel: "MISSIONS",
+    badgeSublabel: "Campaign 3",
+    costLabel: "Free Reward",
+    locationLabel: "Personal Missions",
+    howToGet:
+      "Permanently earnable in-game by completing Personal Missions 3.0 ('Sector 3') in the Campaigns tab. It is never sold in the Premium Shop.",
+    disabledReason:
+      "Not sold in the shop — earned permanently through Personal Missions 3.0 (Sector 3).",
+    tone: "indigo",
+    disableAlerts: true,
+  },
+  bond_store: {
+    source: "bond_store",
+    badgeLabel: "BOND STORE",
+    badgeSublabel: "Always Available",
+    costLabel: "Bonds",
+    locationLabel: "In-Game Bond Store",
+    howToGet:
+      "Permanently available in-game in the Bond Store (Store → Items for Bonds). Save up Bonds from battles, Battle Pass, and events to buy it directly.",
+    disabledReason:
+      "Always available in-game for Bonds — no shop restock alert needed.",
+    tone: "sky",
+    disableAlerts: true,
+  },
+  onslaught_shop: {
+    source: "onslaught_shop",
+    badgeLabel: "ONSLAUGHT",
+    badgeSublabel: "Bond Shop",
+    costLabel: "Bonds",
+    locationLabel: "Onslaught Store",
+    howToGet:
+      "Available in the in-game Onslaught Store for Bonds once you reach the required division during an Onslaught season. Not sold in the Premium Shop.",
+    disabledReason:
+      "Not sold in the Premium Shop — unlocked for Bonds through Onslaught mode.",
+    tone: "violet",
+    disableAlerts: true,
+  },
+  onslaught_annual: {
+    source: "onslaught_annual",
+    badgeLabel: "ONSLAUGHT",
+    badgeSublabel: "Annual Reward",
+    costLabel: "Onslaught Colors",
+    locationLabel: "Annual Progression",
+    howToGet:
+      "Earned as an Onslaught Annual Reward by collecting seasonal Onslaught Colors across the competitive year. Not sold in the Premium Shop.",
+    disabledReason:
+      "Not sold in the shop — earned through annual Onslaught competitive progression.",
+    tone: "violet",
+    disableAlerts: true,
+  },
+  clan_wars: {
+    source: "clan_wars",
+    badgeLabel: "CLAN WARS",
+    badgeSublabel: "Maneuvers Reward",
+    costLabel: "Fame / Bonds",
+    locationLabel: "Clan Wars Events",
+    howToGet:
+      "Earned exclusively through Clan Wars / Maneuvers events via Fame Points or the Clan Wars Bond Auction. Not sold in the regular Premium Shop.",
+    disabledReason:
+      "Not sold in the Premium Shop — earned through Clan Wars / Maneuvers events.",
+    tone: "violet",
+    disableAlerts: true,
+  },
+  well_deserved: {
+    source: "well_deserved",
+    badgeLabel: "LOYALTY",
+    badgeSublabel: "Well-Deserved",
+    costLabel: "Free / Tokens",
+    locationLabel: "Well-Deserved Reward",
+    howToGet:
+      "Claimed in-game through the annual Well-Deserved Reward loyalty program for veteran accounts (automatic reward or token exchange). Not sold in the Premium Shop.",
+    disabledReason:
+      "Not sold in the shop — veteran account reward via Well-Deserved Reward.",
+    tone: "teal",
+    disableAlerts: true,
+  },
+  wot_plus: {
+    source: "wot_plus",
+    badgeLabel: "WOT PLUS",
+    badgeSublabel: "Subscription",
+    costLabel: "WoT Plus",
+    locationLabel: "Monthly Subscription",
+    howToGet:
+      "Included exclusively while you have an active WoT Plus monthly subscription. It stays in your garage for as long as WoT Plus is active and is not sold individually.",
+    disabledReason:
+      "Not sold individually — included exclusively with a WoT Plus subscription.",
+    tone: "teal",
+    disableAlerts: true,
+  },
+};
+
+const PERMANENT_ACQUISITION_MAP = new Map<number, TankAcquisitionInfo>([
+  // Battle Pass Token Store (13)
+  ...[...BATTLE_PASS_TOKEN_TANK_IDS].map(
+    (id) => [id, ACQUISITION_TEMPLATES.bp_tokens] as const
+  ),
+
+  // Personal Missions — Campaign 1 (4)
+  [60689, ACQUISITION_TEMPLATES.pm_c1], // StuG IV
+  [56609, ACQUISITION_TEMPLATES.pm_c1], // T28 Concept
+  [60945, ACQUISITION_TEMPLATES.pm_c1], // T 55A
+  [58369, ACQUISITION_TEMPLATES.pm_c1], // Object 260
+
+  // Personal Missions — Campaign 2 (3)
+  [57681, ACQUISITION_TEMPLATES.pm_c2], // Excalibur
+  [57425, ACQUISITION_TEMPLATES.pm_c2], // Chimera
+  [46849, ACQUISITION_TEMPLATES.pm_c2], // Object 279 early
+
+  // Personal Missions — Campaign 3 / Sector 3 (3)
+  [30993, ACQUISITION_TEMPLATES.pm_c3], // Windhund
+  [7281, ACQUISITION_TEMPLATES.pm_c3], // Vz. 60S Dravec
+  [67361, ACQUISITION_TEMPLATES.pm_c3], // Black Rock
+
+  // Permanent In-Game Bond Store (non-shop vehicles) (8)
+  [63537, ACQUISITION_TEMPLATES.bond_store], // 121B
+  [15905, ACQUISITION_TEMPLATES.bond_store], // M60
+  [6225, ACQUISITION_TEMPLATES.bond_store], // FV215b
+  [9297, ACQUISITION_TEMPLATES.bond_store], // FV215b (183)
+  [50689, ACQUISITION_TEMPLATES.bond_store], // Object 268 Version V
+  [58881, ACQUISITION_TEMPLATES.bond_store], // IS-5 (Object 730)
+  [63233, ACQUISITION_TEMPLATES.bond_store], // KV-4 Kreslavskiy
+  [32801, ACQUISITION_TEMPLATES.bond_store], // M47 Patton Improved
+
+  // Onslaught Bond Shop (4)
+  [60977, ACQUISITION_TEMPLATES.onslaught_shop], // 114 SP2
+  [62753, ACQUISITION_TEMPLATES.onslaught_shop], // Concept 1B
+  [47121, ACQUISITION_TEMPLATES.onslaught_shop], // Kampfpanzer 50 t
+  [52049, ACQUISITION_TEMPLATES.onslaught_shop], // Charlemagne
+
+  // Onslaught Annual Rewards (3)
+  [52625, ACQUISITION_TEMPLATES.onslaught_annual], // Hurricane
+  [65569, ACQUISITION_TEMPLATES.onslaught_annual], // Stinger
+  [53393, ACQUISITION_TEMPLATES.onslaught_annual], // Ashbringer
+
+  // Clan Wars / Global Map / Maneuvers Rewards (9)
+  [57937, ACQUISITION_TEMPLATES.clan_wars], // T95/FV4201 Chieftain
+  [15617, ACQUISITION_TEMPLATES.clan_wars], // Object 907
+  [58641, ACQUISITION_TEMPLATES.clan_wars], // VK 72.01 (K)
+  [50849, ACQUISITION_TEMPLATES.clan_wars], // Carro da Combattimento 45 t
+  [59441, ACQUISITION_TEMPLATES.clan_wars], // 116-F3
+  [55841, ACQUISITION_TEMPLATES.clan_wars], // T95E6
+  [35329, ACQUISITION_TEMPLATES.clan_wars], // ST-62 Version 2
+  [15441, ACQUISITION_TEMPLATES.clan_wars], // Chieftain/T95
+  [11809, ACQUISITION_TEMPLATES.clan_wars], // T23E3
+
+  // Well-Deserved Reward (Veteran Loyalty) (8)
+  [45313, ACQUISITION_TEMPLATES.well_deserved], // T-50-2
+  [62497, ACQUISITION_TEMPLATES.well_deserved], // Super Hellcat
+  [50977, ACQUISITION_TEMPLATES.well_deserved], // M24E2 Super Chaffee
+  [25617, ACQUISITION_TEMPLATES.well_deserved], // VK 28.01 mit 10,5 cm L/28
+  [37889, ACQUISITION_TEMPLATES.well_deserved], // KV-1SA
+  [21073, ACQUISITION_TEMPLATES.well_deserved], // Gabler's Destroyer
+  [25169, ACQUISITION_TEMPLATES.well_deserved], // Black Prince II
+  [67105, ACQUISITION_TEMPLATES.well_deserved], // Chaffee Camouflaged
+
+  // WoT Plus Monthly Subscription (1)
+  [34849, ACQUISITION_TEMPLATES.wot_plus], // TS-54
+]);
+
+/**
+ * Returns permanent in-game acquisition details for tanks that are NOT sold
+ * in the Premium Shop (missions, bond store, Battle Pass tokens, Clan Wars,
+ * Onslaught, Well-Deserved Reward, WoT Plus), or null for normal shop tanks.
+ */
+export function getTankAcquisitionInfo(
+  tankId: number
+): TankAcquisitionInfo | null {
+  return PERMANENT_ACQUISITION_MAP.get(tankId) ?? null;
+}
+
+/**
+ * Normalize sale channel while cleanly classifying historical Battle Pass
+ * Special Chapter announcements even if originally stored as `premium_shop`.
+ */
+export function resolveSaleChannel(
+  channel: string,
+  sourceUrl?: string | null,
+  sourceTitle?: string | null
+): string {
+  if (channel === "battle_pass") return "battle_pass";
+  const url = (sourceUrl ?? "").toLowerCase();
+  const title = (sourceTitle ?? "").toLowerCase();
+  if (url.includes("battle-pass") || /\bbattle pass\b/.test(title)) {
+    return "battle_pass";
+  }
+  return channel;
+}
 
 export function formatNation(nation: string): string {
   return NATION_LABELS[nation] ?? nation.toUpperCase();

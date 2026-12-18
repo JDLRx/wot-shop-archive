@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getDb, isDatabaseConfigured, subscriptions, tanks } from "@/db";
 import { isEmailConfigured, sendVerificationEmail } from "@/lib/email";
+import { getTankAcquisitionInfo, isUnachievableTank } from "@/lib/normalize";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
   canonicalizeEmailForRateLimit,
@@ -89,8 +90,16 @@ export async function POST(request: Request) {
     .where(eq(tanks.tankId, tankId))
     .limit(1);
 
-  if (!tank) {
+  if (!tank || isUnachievableTank(tank.tankId, tank.name)) {
     return NextResponse.json({ error: "Tank not found" }, { status: 404 });
+  }
+
+  const acquisition = getTankAcquisitionInfo(tank.tankId);
+  if (acquisition?.disableAlerts) {
+    return NextResponse.json(
+      { error: acquisition.disabledReason },
+      { status: 400 }
+    );
   }
 
   const [existing] = await db

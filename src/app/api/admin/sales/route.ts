@@ -29,6 +29,7 @@ const ManualSaleSchema = z.object({
     "ingame_gold",
     "auction",
     "trade_in",
+    "battle_pass",
     "event",
     "other",
   ]),

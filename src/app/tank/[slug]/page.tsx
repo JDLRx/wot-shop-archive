@@ -4,9 +4,11 @@ import { notFound, permanentRedirect } from "next/navigation";
 import {
   ArrowLeft,
   Bell,
+  BellOff,
   Calendar,
   ChevronRight,
   ExternalLink,
+  Info,
 } from "lucide-react";
 import { TankSubscribeForm } from "@/components/TankSubscribeForm";
 import { Badge } from "@/components/ui/badge";
@@ -32,6 +34,8 @@ import {
   formatRelativeDays,
   formatTankType,
   getSiteBaseUrl,
+  getTankAcquisitionInfo,
+  type TankAcquisitionInfo,
   sanitizeHttpUrl,
   TIER_ROMAN,
 } from "@/lib/normalize";
@@ -139,6 +143,21 @@ function formatPriceText(params: {
   return { primary: "—", unit: null, summary: "price not listed" };
 }
 
+function getAcquisitionBadgeClasses(tone: TankAcquisitionInfo["tone"]): string {
+  switch (tone) {
+    case "amber":
+      return "border-amber-700/30 bg-amber-600/10 text-amber-800 dark:border-amber-400/30 dark:bg-amber-400/15 dark:text-amber-300";
+    case "indigo":
+      return "border-indigo-700/30 bg-indigo-600/10 text-indigo-800 dark:border-indigo-400/30 dark:bg-indigo-400/15 dark:text-indigo-300";
+    case "sky":
+      return "border-sky-700/30 bg-sky-600/10 text-sky-800 dark:border-sky-400/30 dark:bg-sky-400/15 dark:text-sky-300";
+    case "violet":
+      return "border-violet-700/30 bg-violet-600/10 text-violet-800 dark:border-violet-400/30 dark:bg-violet-400/15 dark:text-violet-300";
+    case "teal":
+      return "border-teal-700/30 bg-teal-600/10 text-teal-800 dark:border-teal-400/30 dark:bg-teal-400/15 dark:text-teal-300";
+  }
+}
+
 export async function generateMetadata({
   params,
 }: {
@@ -159,11 +178,16 @@ export async function generateMetadata({
   const nationLabel = formatNation(tank.nation);
   const typeLabel = formatTankType(tank.type);
   const latest = sales[0] ?? null;
+  const acquisition = getTankAcquisitionInfo(tank.tankId);
 
-  const title = `${tank.name} Last Sold Date & Price (WoT EU)`;
+  const title = acquisition
+    ? `How to Get ${tank.name} (${acquisition.locationLabel} — WoT EU)`
+    : `${tank.name} Last Sold Date & Price (WoT EU)`;
   let description: string;
 
-  if (latest) {
+  if (acquisition) {
+    description = `${tank.name} (Tier ${tierRoman} ${nationLabel} ${typeLabel}) is not sold in the World of Tanks EU Premium Shop. ${acquisition.howToGet}`;
+  } else if (latest) {
     const priceInfo = formatPriceText({
       priceAmount: latest.priceAmount,
       currency: latest.currency,
@@ -236,20 +260,28 @@ export default async function TankDetailPage({
   const siteBaseUrl = getSiteBaseUrl();
   const pageUrl = `${siteBaseUrl}/tank/${data.slug}`;
   const restockCycle = computeRestockCycle(sales);
+  const acquisition = getTankAcquisitionInfo(tank.tankId);
+  const alertsDisabled = Boolean(acquisition?.disableAlerts);
 
-  const faqWhenAnswer = latestSale
-    ? isOnSaleNow
-      ? `${tank.name} is currently on sale in World of Tanks EU (${formatChannel(latestSale.channel)}), starting ${formatDateLong(latestSale.startsAt)}${latestSale.endsAt ? ` through ${formatDateLong(latestSale.endsAt)}` : ""}.${restockCycle ? ` Historically it returns roughly every ${restockCycle.avgDays} days (${restockCycle.distinctSales} sales since ${restockCycle.sinceYear}).` : ""}`
-      : `${tank.name} was last recorded on sale in World of Tanks EU on ${formatDateLong(latestSale.startsAt)} (${formatRelativeDays(latestSale.startsAt)}) via ${formatChannel(latestSale.channel)}.${restockCycle ? ` Based on ${restockCycle.distinctSales} recorded offers since ${restockCycle.sinceYear}, it returns roughly every ${restockCycle.avgDays} days.` : ""}`
-    : `No World of Tanks EU sale has been recorded for ${tank.name} in our archive yet. Subscribe above to be emailed when it appears.`;
+  const faqWhenAnswer = acquisition
+    ? `${tank.name} is not sold in the World of Tanks EU Premium Shop. ${acquisition.howToGet}`
+    : latestSale
+      ? isOnSaleNow
+        ? `${tank.name} is currently on sale in World of Tanks EU (${formatChannel(latestSale.channel)}), starting ${formatDateLong(latestSale.startsAt)}${latestSale.endsAt ? ` through ${formatDateLong(latestSale.endsAt)}` : ""}.${restockCycle ? ` Historically it returns roughly every ${restockCycle.avgDays} days (${restockCycle.distinctSales} sales since ${restockCycle.sinceYear}).` : ""}`
+        : `${tank.name} was last recorded on sale in World of Tanks EU on ${formatDateLong(latestSale.startsAt)} (${formatRelativeDays(latestSale.startsAt)}) via ${formatChannel(latestSale.channel)}.${restockCycle ? ` Based on ${restockCycle.distinctSales} recorded offers since ${restockCycle.sinceYear}, it returns roughly every ${restockCycle.avgDays} days.` : ""}`
+      : `No World of Tanks EU sale has been recorded for ${tank.name} in our archive yet. Subscribe above to be emailed when it appears.`;
 
-  const faqPriceAnswer = latestSale
-    ? `On its most recent offer (${formatDateLong(latestSale.startsAt)}), ${tank.name} was listed at ${latestPrice.summary} via ${formatChannel(latestSale.channel)}.${tank.priceGold ? ` Its base Wargaming Encyclopedia gold value is ${tank.priceGold.toLocaleString("en-US")} Gold.` : ""}`
-    : tank.priceGold
-      ? `According to the official Wargaming Encyclopedia API, ${tank.name} has a base value of ${tank.priceGold.toLocaleString("en-US")} Gold. Actual bundle prices in Gold or EUR vary by offer.`
-      : `Wargaming does not publish a fixed base gold value for ${tank.name}; pricing depends on the specific Premium Shop, Auction, or special event bundle.`;
+  const faqPriceAnswer = acquisition
+    ? `${tank.name} is obtained via ${acquisition.locationLabel} (${acquisition.costLabel}) rather than for EUR or Gold in the Premium Shop.`
+    : latestSale
+      ? `On its most recent offer (${formatDateLong(latestSale.startsAt)}), ${tank.name} was listed at ${latestPrice.summary} via ${formatChannel(latestSale.channel)}.${tank.priceGold ? ` Its base Wargaming Encyclopedia gold value is ${tank.priceGold.toLocaleString("en-US")} Gold.` : ""}`
+      : tank.priceGold
+        ? `According to the official Wargaming Encyclopedia API, ${tank.name} has a base value of ${tank.priceGold.toLocaleString("en-US")} Gold. Actual bundle prices in Gold or EUR vary by offer.`
+        : `Wargaming does not publish a fixed base gold value for ${tank.name}; pricing depends on the specific Premium Shop, Auction, or special event bundle.`;
 
-  const faqNotifyAnswer = `Enter your email in the restock alert form on this page and click the confirmation link in your inbox. WoTAlerts checks official World of Tanks EU offers every 2 hours and emails you automatically when ${tank.name} returns.`;
+  const faqNotifyAnswer = acquisition
+    ? `Shop restock alerts are disabled for ${tank.name} because it is not rotated in the Premium Shop. ${acquisition.howToGet}`
+    : `Enter your email in the restock alert form on this page and click the confirmation link in your inbox. WoTAlerts checks official World of Tanks EU offers every 2 hours and emails you automatically when ${tank.name} returns.`;
 
   const eurPriceNum =
     latestSale?.currency === "EUR" && latestSale.priceAmount
@@ -401,9 +433,19 @@ export default async function TankDetailPage({
                   ON SALE NOW
                 </Badge>
               )}
+              {acquisition && (
+                <Badge
+                  variant="outline"
+                  className={`font-semibold ${getAcquisitionBadgeClasses(acquisition.tone)}`}
+                >
+                  {acquisition.locationLabel}
+                </Badge>
+              )}
             </div>
             <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
-              {tank.name} Last Sold Date &amp; Price (WoT EU)
+              {acquisition
+                ? `How to Get ${tank.name} (WoT EU)`
+                : `${tank.name} Last Sold Date & Price (WoT EU)`}
             </h1>
             <p className="text-sm text-muted-foreground max-w-2xl">
               {faqWhenAnswer}
@@ -411,7 +453,7 @@ export default async function TankDetailPage({
           </div>
         </div>
 
-        {safeLatestUrl && isOnSaleNow && (
+        {safeLatestUrl && isOnSaleNow && !alertsDisabled && (
           <Button asChild className="shrink-0">
             <a
               href={safeLatestUrl}
@@ -429,16 +471,22 @@ export default async function TankDetailPage({
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Card className="py-4 gap-1">
           <CardHeader className="pb-0">
-            <CardDescription>Last Sold (WoT EU)</CardDescription>
+            <CardDescription>
+              {acquisition ? "Availability" : "Last Sold (WoT EU)"}
+            </CardDescription>
             <CardTitle className="text-xl tabular-nums">
-              {latestSale
-                ? formatRelativeDays(latestSale.startsAt)
-                : "Not recorded yet"}
+              {acquisition
+                ? acquisition.badgeSublabel
+                : latestSale
+                  ? formatRelativeDays(latestSale.startsAt)
+                  : "Not recorded yet"}
             </CardTitle>
             <p className="text-xs text-muted-foreground">
-              {latestSale
-                ? formatDateLong(latestSale.startsAt)
-                : "Checked every 2 hours"}
+              {acquisition
+                ? acquisition.locationLabel
+                : latestSale
+                  ? formatDateLong(latestSale.startsAt)
+                  : "Checked every 2 hours"}
             </p>
           </CardHeader>
         </Card>
@@ -446,48 +494,98 @@ export default async function TankDetailPage({
         <Card className="py-4 gap-1">
           <CardHeader className="pb-0">
             <CardDescription>
-              {latestSale ? "Last Recorded Price" : "Base Encyclopedia Value"}
+              {acquisition
+                ? "How to Obtain"
+                : latestSale
+                  ? "Last Recorded Price"
+                  : "Base Encyclopedia Value"}
             </CardDescription>
             <CardTitle className="text-xl tabular-nums flex items-baseline gap-1.5">
-              <span>{latestPrice.primary}</span>
-              {latestPrice.unit && (
+              <span>
+                {acquisition ? acquisition.costLabel : latestPrice.primary}
+              </span>
+              {!acquisition && latestPrice.unit && (
                 <span className="text-xs font-medium text-muted-foreground">
                   {latestPrice.unit}
                 </span>
               )}
             </CardTitle>
             <p className="text-xs text-muted-foreground">
-              {latestSale
-                ? formatChannel(latestSale.channel)
-                : tank.priceGold
-                  ? "Wargaming base gold value"
-                  : "Bundle pricing varies"}
+              {acquisition
+                ? "Not sold in the Premium Shop"
+                : latestSale
+                  ? formatChannel(latestSale.channel)
+                  : tank.priceGold
+                    ? "Wargaming base gold value"
+                    : "Bundle pricing varies"}
             </p>
           </CardHeader>
         </Card>
 
         <Card className="py-4 gap-1">
           <CardHeader className="pb-0">
-            <CardDescription>Active Alert Watchers</CardDescription>
+            <CardDescription>
+              {alertsDisabled ? "Shop Restock Alerts" : "Active Alert Watchers"}
+            </CardDescription>
             <CardTitle className="text-xl tabular-nums inline-flex items-center gap-2">
-              <Bell className="h-4 w-4 text-muted-foreground" />
-              {tank.watchersCount}
+              {alertsDisabled ? (
+                <>
+                  <BellOff className="h-4 w-4 text-muted-foreground" />
+                  Not Applicable
+                </>
+              ) : (
+                <>
+                  <Bell className="h-4 w-4 text-muted-foreground" />
+                  {tank.watchersCount}
+                </>
+              )}
             </CardTitle>
             <p className="text-xs text-muted-foreground">
-              {restockCycle
-                ? `Usually returns every ~${restockCycle.avgDays} days (${restockCycle.distinctSales} sales since ${restockCycle.sinceYear})`
-                : `${sales.length} recorded sale${sales.length === 1 ? "" : "s"} in archive`}
+              {alertsDisabled
+                ? "Earned or unlocked permanently in-game"
+                : restockCycle
+                  ? `Usually returns every ~${restockCycle.avgDays} days (${restockCycle.distinctSales} sales since ${restockCycle.sinceYear})`
+                  : `${sales.length} recorded sale${sales.length === 1 ? "" : "s"} in archive`}
             </p>
           </CardHeader>
         </Card>
       </section>
 
-      {/* Inline restock alert subscription form */}
-      <TankSubscribeForm
-        tankId={tank.tankId}
-        tankName={tank.name}
-        tankTier={tank.tier}
-      />
+      {/* Inline restock alert subscription form OR permanent in-game acquisition guide */}
+      {acquisition && alertsDisabled ? (
+        <Card className="border-indigo-500/30 bg-indigo-500/[0.04] dark:bg-indigo-400/[0.06]">
+          <CardHeader>
+            <div className="flex items-start gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300">
+                <Info className="h-4 w-4" />
+              </span>
+              <div className="space-y-1">
+                <CardTitle className="text-base">
+                  Where to Get {tank.name} In-Game
+                </CardTitle>
+                <CardDescription className="text-sm leading-relaxed text-foreground/85">
+                  {acquisition.howToGet}
+                </CardDescription>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-0">
+            <p className="text-xs text-muted-foreground">
+              {acquisition.disabledReason}
+            </p>
+            <Button type="button" variant="outline" size="sm" disabled>
+              <BellOff className="h-3.5 w-3.5" />
+              Shop Alerts Disabled
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <TankSubscribeForm
+          tankId={tank.tankId}
+          tankName={tank.name}
+          tankTier={tank.tier}
+        />
+      )}
 
       {/* Full crawlable Sale History table */}
       <Card>
@@ -503,8 +601,9 @@ export default async function TankDetailPage({
         <CardContent>
           {sales.length === 0 ? (
             <div className="rounded-lg border bg-muted/40 p-6 text-center text-sm text-muted-foreground">
-              No sales have been recorded for {tank.name} yet. Subscribe above
-              to get an email alert as soon as it returns to the EU shop.
+              {acquisition
+                ? `${tank.name} has no Premium Shop sales because it is obtained in-game via ${acquisition.locationLabel}.`
+                : `No sales have been recorded for ${tank.name} yet. Subscribe above to get an email alert as soon as it returns to the EU shop.`}
             </div>
           ) : (
             <div className="rounded-lg border overflow-hidden">

@@ -10,7 +10,12 @@ import {
   syncStatus,
   tanks,
 } from "@/db";
-import { buildTankSlugMap, slugifyTankName } from "@/lib/normalize";
+import {
+  buildTankSlugMap,
+  isUnachievableTank,
+  resolveSaleChannel,
+  slugifyTankName,
+} from "@/lib/normalize";
 
 export const CATALOG_CACHE_TAG = "catalog";
 
@@ -137,7 +142,7 @@ function serializeSale(s: {
   return {
     id: s.id,
     tankId: s.tankId,
-    channel: s.channel,
+    channel: resolveSaleChannel(s.channel, s.sourceUrl, s.sourceTitle),
     priceAmount: s.priceAmount,
     currency: s.currency,
     priceLabel: s.priceLabel,
@@ -243,11 +248,15 @@ async function fetchTanksWithSalesUncached(includeTechTree: boolean): Promise<{
 
   const statusQuery = db.select().from(syncStatus).catch(() => []);
 
-  const [tankRows, saleSummariesResult, statusRows] = await Promise.all([
+  const [rawTankRows, saleSummariesResult, statusRows] = await Promise.all([
     tanksQuery,
     saleSummariesQuery,
     statusQuery,
   ]);
+
+  const tankRows = includeTechTree
+    ? rawTankRows
+    : rawTankRows.filter((t) => !isUnachievableTank(t.tankId, t.name));
 
   interface SaleSummaryRow {
     id: number | string;
@@ -290,7 +299,7 @@ async function fetchTanksWithSalesUncached(includeTechTree: boolean): Promise<{
         stat && startsAtIso
           ? {
               id: Number(stat.id),
-              channel: stat.channel,
+              channel: resolveSaleChannel(stat.channel, stat.source_url),
               priceLabel: stat.price_label,
               priceAmount: stat.price_amount,
               currency: stat.currency,
@@ -455,7 +464,7 @@ async function fetchPremiumTankIndexUncached(): Promise<CachedPremiumTankIndex> 
   }
 
   const db = getDb();
-  const premiumTanks = await db
+  const rawPremiumTanks = await db
     .select({
       tankId: tanks.tankId,
       name: tanks.name,
@@ -472,6 +481,10 @@ async function fetchPremiumTankIndexUncached(): Promise<CachedPremiumTankIndex> 
     .from(tanks)
     .where(or(eq(tanks.isPremium, true), eq(tanks.isGift, true)))
     .orderBy(asc(tanks.tankId));
+
+  const premiumTanks = rawPremiumTanks.filter(
+    (t) => !isUnachievableTank(t.tankId, t.name)
+  );
 
   const slugMap = buildTankSlugMap(premiumTanks);
   const slugByTankId: Record<string, string> = {};
@@ -561,7 +574,7 @@ async function fetchTankBySlugUncached(
     }
   }
 
-  if (!matched) return null;
+  if (!matched || isUnachievableTank(matched.tankId, matched.name)) return null;
 
   const tankSales = await db
     .select({
@@ -691,7 +704,7 @@ async function fetchSitemapTanksUncached(): Promise<SitemapTankEntry[]> {
   const db = getDb();
 
   // Parallel queries + SQL GROUP BY MAX(starts_at) instead of fetching all 1,000+ raw sales rows
-  const [premiumTanks, latestSales] = await Promise.all([
+  const [rawPremiumTanks, latestSales] = await Promise.all([
     db
       .select({
         tankId: tanks.tankId,
@@ -710,6 +723,10 @@ async function fetchSitemapTanksUncached(): Promise<SitemapTankEntry[]> {
       .from(sales)
       .groupBy(sales.tankId),
   ]);
+
+  const premiumTanks = rawPremiumTanks.filter(
+    (t) => !isUnachievableTank(t.tankId, t.name)
+  );
 
   const latestSaleByTank = new Map<number, number>();
   for (const s of latestSales) {
