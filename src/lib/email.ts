@@ -389,6 +389,114 @@ export async function sendSaleAlertEmail(params: {
   });
 }
 
+export async function sendManageAlertsEmail(params: {
+  to: string;
+  activeCount: number;
+  manageToken: string;
+  unsubscribeAllToken: string;
+}): Promise<void> {
+  const baseUrl = getAppUrl();
+  const manageUrl = `${baseUrl}/api/alerts/magic?action=manage&token=${encodeURIComponent(params.manageToken)}`;
+  const unsubAllUrl = `${baseUrl}/api/alerts/magic?action=unsubscribe_all&token=${encodeURIComponent(params.unsubscribeAllToken)}`;
+  const logoUrl = `${baseUrl}/favicon-96x96.png`;
+  const plural = params.activeCount === 1 ? "tank" : "tanks";
+
+  await sendEmail({
+    to: params.to,
+    subject: "Manage or unsubscribe your WoTAlerts notifications",
+    headers: {
+      "List-Unsubscribe": `<${unsubAllUrl}>`,
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+      "Auto-Submitted": "auto-generated",
+    },
+    text: [
+      `Hi,`,
+      "",
+      `You requested access to manage your World of Tanks EU sale alerts on WoTAlerts (${params.activeCount} active ${plural}).`,
+      "",
+      `Open your Alert Manager (lets you remove individual tanks or unlock 1-click alerts on this device):`,
+      manageUrl,
+      "",
+      `Or unsubscribe from ALL tanks immediately in one click:`,
+      unsubAllUrl,
+      "",
+      `These links expire in 24 hours. If you did not request this, you can safely ignore this email.`,
+      "",
+      `— WoTAlerts (${baseUrl})`,
+    ].join("\n"),
+    html: `
+      <div style="margin:0;padding:24px 12px;background:#0d0e11;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+        <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="max-width:540px;margin:0 auto;background:#16181d;border:1px solid #272a33;border-radius:14px;overflow:hidden;">
+          <tr>
+            <td style="padding:20px 24px 16px;border-bottom:1px solid #242730;">
+              <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
+                <tr>
+                  <td valign="middle">
+                    <table cellpadding="0" cellspacing="0" role="presentation">
+                      <tr>
+                        <td style="padding-right:10px;">
+                          <img src="${logoUrl}" alt="WoTAlerts" width="32" height="32" style="display:block;width:32px;height:32px;border-radius:8px;" />
+                        </td>
+                        <td>
+                          <div style="font-size:16px;font-weight:700;color:#f4f4f5;line-height:1.15;">WoTAlerts</div>
+                          <div style="font-size:11px;color:#8b8f9c;margin-top:2px;">World of Tanks EU</div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td align="right" valign="middle">
+                    <span style="display:inline-block;background:#132c24;color:#34d399;border:1px solid #1d5c45;font-size:10px;font-weight:700;letter-spacing:0.06em;padding:3px 9px;border-radius:999px;">MANAGE ALERTS</span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:24px;">
+              <h1 style="margin:0 0 8px;font-size:21px;font-weight:700;color:#ffffff;letter-spacing:-0.01em;line-height:1.3;">
+                Manage your tank alerts
+              </h1>
+              <p style="margin:0 0 18px;font-size:14px;color:#a1a1aa;line-height:1.6;">
+                You currently have <strong style="color:#ffffff;">${params.activeCount} active ${plural}</strong> subscribed for <strong style="color:#ffffff;">${escapeHtml(params.to)}</strong>. Use the link below to view and remove individual alerts — or unsubscribe from everything in one click.
+              </p>
+              <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="margin:0 0 14px;">
+                <tr>
+                  <td>
+                    <a href="${manageUrl}" style="display:inline-block;padding:12px 24px;background:#10b981;color:#052e16;text-decoration:none;font-size:14px;font-weight:700;border-radius:8px;">
+                      Open My Alerts &rarr;
+                    </a>
+                  </td>
+                </tr>
+              </table>
+              <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="background:#1e2028;border:1px solid #3b2227;border-radius:10px;margin:18px 0 0;">
+                <tr>
+                  <td style="padding:14px 16px;">
+                    <div style="font-size:13px;font-weight:600;color:#fca5a5;margin-bottom:4px;">Want to stop all WoTAlerts emails?</div>
+                    <div style="font-size:12px;color:#a1a1aa;line-height:1.5;margin-bottom:10px;">
+                      Click below to immediately unsubscribe <strong>${escapeHtml(params.to)}</strong> from all ${params.activeCount} ${plural}.
+                    </div>
+                    <a href="${unsubAllUrl}" style="display:inline-block;padding:8px 16px;background:#7f1d1d;color:#fee2e2;border:1px solid #991b1b;text-decoration:none;font-size:12px;font-weight:700;border-radius:6px;">
+                      Unsubscribe From All Tanks
+                    </a>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:18px 0 0;font-size:11px;color:#71717a;line-height:1.5;">
+                These links are valid for 24 hours.
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:14px 24px;background:#121318;border-top:1px solid #242730;font-size:11px;color:#71717a;line-height:1.5;">
+              Didn&apos;t request this? You can safely ignore this email — your alerts will remain unchanged.
+            </td>
+          </tr>
+        </table>
+      </div>
+    `,
+  });
+}
+
 function escapeHtml(str: string): string {
   return str
     .replace(/&/g, "&amp;")

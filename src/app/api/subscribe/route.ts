@@ -1,47 +1,49 @@
 import crypto from "crypto";
 import { and, count, eq } from "drizzle-orm";
+import { revalidateTag } from "next/cache";
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getDb, isDatabaseConfigured, subscriptions, tanks } from "@/db";
+import {
+  getSubscribedCookieOptions,
+  parseSubscribedCookie,
+  serializeSubscribedCookie,
+  SUBSCRIBED_COOKIE_NAME,
+} from "@/lib/cookies";
 import { isEmailConfigured, sendVerificationEmail } from "@/lib/email";
 import { getTankAcquisitionInfo, isUnachievableTank } from "@/lib/normalize";
+import { CATALOG_CACHE_TAG, syncTankWatchersCount } from "@/lib/queries";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
   canonicalizeEmailForRateLimit,
   getClientIp,
   hashIdentifier,
 } from "@/lib/security";
+import {
+  ALERT_SESSION_COOKIE_NAME,
+  verifyAlertSessionToken,
+} from "@/lib/session";
 
 const SubscribeSchema = z.object({
-  email: z.string().trim().email("Please enter a valid email address").max(254),
+  email: z
+    .string()
+    .trim()
+    .email("Please enter a valid email address")
+    .max(254)
+    .optional(),
   tankId: z.coerce.number().int().positive(),
 });
 
 const RESEND_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_PENDING_PER_EMAIL = 15;
+const MAX_VERIFIED_PER_EMAIL = 60;
 
 export async function POST(request: Request) {
   if (!isDatabaseConfigured()) {
     return NextResponse.json(
       { error: "Database is not configured yet." },
       { status: 503 }
-    );
-  }
-
-  // Per-IP rate limit (15 subscription attempts per hour)
-  const ipKey = hashIdentifier("sub:ip", getClientIp(request));
-  const ipLimit = await checkRateLimit({
-    key: ipKey,
-    maxRequests: 15,
-    windowSeconds: 3600,
-  });
-  if (!ipLimit.allowed) {
-    return NextResponse.json(
-      { error: "Too many requests. Please try again later." },
-      {
-        status: 429,
-        headers: { "Retry-After": String(ipLimit.retryAfterSeconds) },
-      }
     );
   }
 
@@ -60,29 +62,46 @@ export async function POST(request: Request) {
     );
   }
 
-  const email = parsed.data.email.toLowerCase();
-  const { tankId } = parsed.data;
-  const db = getDb();
-
-  // Per-email rate limit (10 attempts per hour) canonicalized to block Gmail +alias/dot flooding
-  const emailKey = hashIdentifier(
-    "sub:email",
-    canonicalizeEmailForRateLimit(email)
+  const cookieStore = await cookies();
+  const sessionEmail = verifyAlertSessionToken(
+    cookieStore.get(ALERT_SESSION_COOKIE_NAME)?.value
   );
-  const emailLimit = await checkRateLimit({
-    key: emailKey,
-    maxRequests: 10,
+
+  const requestedEmail = parsed.data.email?.toLowerCase() ?? null;
+  const isInstantSessionMode = Boolean(
+    sessionEmail && (!requestedEmail || requestedEmail === sessionEmail)
+  );
+  const email = isInstantSessionMode ? sessionEmail! : requestedEmail;
+
+  if (!email) {
+    return NextResponse.json(
+      { error: "Please enter a valid email address" },
+      { status: 400 }
+    );
+  }
+
+  // Per-IP rate limit (higher burst allowed for verified 1-click toggles)
+  const ipKey = hashIdentifier(
+    isInstantSessionMode ? "sub:instant:ip" : "sub:ip",
+    getClientIp(request)
+  );
+  const ipLimit = await checkRateLimit({
+    key: ipKey,
+    maxRequests: isInstantSessionMode ? 60 : 15,
     windowSeconds: 3600,
   });
-  if (!emailLimit.allowed) {
+  if (!ipLimit.allowed) {
     return NextResponse.json(
-      { error: "Too many confirmation emails sent to this address. Please wait a bit." },
+      { error: "Too many requests. Please try again later." },
       {
         status: 429,
-        headers: { "Retry-After": String(emailLimit.retryAfterSeconds) },
+        headers: { "Retry-After": String(ipLimit.retryAfterSeconds) },
       }
     );
   }
+
+  const { tankId } = parsed.data;
+  const db = getDb();
 
   const [tank] = await db
     .select()
@@ -109,6 +128,90 @@ export async function POST(request: Request) {
       and(eq(subscriptions.email, email), eq(subscriptions.tankId, tankId))
     )
     .limit(1);
+
+  // Instant 1-click subscription for already-verified browser sessions (no second email needed!)
+  if (isInstantSessionMode) {
+    const now = new Date();
+    if (!existing) {
+      const [verifiedRow] = await db
+        .select({ total: count() })
+        .from(subscriptions)
+        .where(
+          and(eq(subscriptions.email, email), eq(subscriptions.verified, true))
+        );
+      if (Number(verifiedRow?.total ?? 0) >= MAX_VERIFIED_PER_EMAIL) {
+        return NextResponse.json(
+          {
+            error: `You can watch up to ${MAX_VERIFIED_PER_EMAIL} tanks at once. Remove an older alert in Manage Alerts first.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      await db.insert(subscriptions).values({
+        email,
+        tankId,
+        verified: true,
+        verifiedAt: now,
+        verifyToken: crypto.randomBytes(24).toString("hex"),
+        unsubscribeToken: crypto.randomBytes(24).toString("hex"),
+      });
+    } else if (!existing.verified) {
+      await db
+        .update(subscriptions)
+        .set({
+          verified: true,
+          verifiedAt: now,
+          verifyToken: crypto.randomBytes(24).toString("hex"),
+        })
+        .where(eq(subscriptions.id, existing.id));
+    }
+
+    const watchersCount = await syncTankWatchersCount(tankId);
+    revalidateTag(CATALOG_CACHE_TAG);
+
+    const existingIds = parseSubscribedCookie(
+      cookieStore.get(SUBSCRIBED_COOKIE_NAME)?.value
+    );
+    const mergedIds = new Set<number>([...existingIds, tankId]);
+
+    const response = NextResponse.json({
+      status: "subscribed_instant",
+      tankId,
+      tankName: tank.name,
+      email,
+      watchersCount,
+      message: `Alert active for ${tank.name} (${email}).`,
+    });
+    response.cookies.set({
+      ...getSubscribedCookieOptions(),
+      value: serializeSubscribedCookie(mergedIds),
+    });
+    return response;
+  }
+
+  // Per-email rate limit (10 attempts per hour) canonicalized to block Gmail +alias/dot flooding
+  const emailKey = hashIdentifier(
+    "sub:email",
+    canonicalizeEmailForRateLimit(email)
+  );
+  const emailLimit = await checkRateLimit({
+    key: emailKey,
+    maxRequests: 10,
+    windowSeconds: 3600,
+  });
+  if (!emailLimit.allowed) {
+    return NextResponse.json(
+      {
+        error:
+          "Too many confirmation emails sent to this address. Please wait a bit.",
+      },
+      {
+        status: 429,
+        headers: { "Retry-After": String(emailLimit.retryAfterSeconds) },
+      }
+    );
+  }
 
   // Uniform response to prevent email subscription enumeration
   const uniformResponse = NextResponse.json({

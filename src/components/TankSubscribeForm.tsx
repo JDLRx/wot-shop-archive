@@ -1,7 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Bell, Check, CheckCircle2, Loader2, MailCheck } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import {
+  Bell,
+  Check,
+  CheckCircle2,
+  Loader2,
+  MailCheck,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
+import {
+  notifyAlertsChanged,
+  openManageAlertsModal,
+} from "@/components/ManageAlertsButton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -60,11 +72,34 @@ export function TankSubscribeForm({
   tankName,
   tankTier,
 }: TankSubscribeFormProps) {
+  const [verifiedEmail, setVerifiedEmail] = useState<string | null>(null);
   const [isSubscribed, setIsSubscribed] = useState(false);
+  const [justActivated, setJustActivated] = useState(false);
   const [email, setEmail] = useState("");
   const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const syncSession = useCallback(async () => {
+    try {
+      const res = await fetch("/api/alerts/me", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.verified && data.email) {
+        setVerifiedEmail(data.email);
+        const ids: number[] = Array.isArray(data.subscriptions)
+          ? data.subscriptions.map((s: { tankId: number }) => s.tankId)
+          : [];
+        setIsSubscribed(ids.includes(tankId));
+      } else {
+        setVerifiedEmail(null);
+        setIsSubscribed(readSubscribedFromBrowser().includes(tankId));
+      }
+    } catch {
+      // Fall back to cookie
+    }
+  }, [tankId]);
 
   useEffect(() => {
     const ids = readSubscribedFromBrowser();
@@ -75,9 +110,64 @@ export function TankSubscribeForm({
     if (saved) {
       setEmail(saved);
     }
-  }, [tankId]);
+    syncSession();
+
+    const onChanged = () => syncSession();
+    window.addEventListener("wotalerts:alerts-changed", onChanged);
+    return () => {
+      window.removeEventListener("wotalerts:alerts-changed", onChanged);
+    };
+  }, [tankId, syncSession]);
 
   const tierLabel = TIER_ROMAN[tankTier] ?? String(tankTier);
+
+  async function handleInstantActivate() {
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tankId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || "Could not activate alert.");
+      } else if (data.status === "subscribed_instant") {
+        setIsSubscribed(true);
+        setJustActivated(true);
+        notifyAlertsChanged();
+      }
+    } catch {
+      setErrorMsg("Network error. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleInstantRemove() {
+    setRemoving(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/alerts/me", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tankId }),
+      });
+      if (res.ok) {
+        setIsSubscribed(false);
+        setJustActivated(false);
+        notifyAlertsChanged();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setErrorMsg(data.error || "Could not remove alert.");
+      }
+    } catch {
+      setErrorMsg("Network error. Please try again.");
+    } finally {
+      setRemoving(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -94,6 +184,10 @@ export function TankSubscribeForm({
       const data = await res.json();
       if (!res.ok) {
         setErrorMsg(data.error || "Could not create alert subscription.");
+      } else if (data.status === "subscribed_instant") {
+        setIsSubscribed(true);
+        setJustActivated(true);
+        notifyAlertsChanged();
       } else {
         saveStoredEmail(trimmedEmail);
         setSubmittedEmail(trimmedEmail);
@@ -112,9 +206,11 @@ export function TankSubscribeForm({
         <div className="flex items-center gap-2.5">
           <span
             className={
-              submittedEmail
+              submittedEmail || (isSubscribed && justActivated)
                 ? "flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-500/40 bg-emerald-500/15 text-emerald-500 animate-pop-in"
-                : "flex h-9 w-9 items-center justify-center rounded-lg border bg-secondary text-foreground"
+                : isSubscribed
+                  ? "flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                  : "flex h-9 w-9 items-center justify-center rounded-lg border bg-secondary text-foreground"
             }
           >
             {submittedEmail ? (
@@ -142,10 +238,26 @@ export function TankSubscribeForm({
                   </strong>{" "}
                   for Tier {tierLabel} {tankName}.
                 </>
+              ) : isSubscribed && verifiedEmail ? (
+                <>
+                  We&apos;ll email{" "}
+                  <strong className="font-semibold text-foreground">
+                    {verifiedEmail}
+                  </strong>{" "}
+                  as soon as Tier {tierLabel} {tankName} returns to the EU shop.
+                </>
+              ) : verifiedEmail ? (
+                <>
+                  Verified as{" "}
+                  <strong className="font-semibold text-foreground">
+                    {verifiedEmail}
+                  </strong>{" "}
+                  — activate your alert in 1 click without confirming again.
+                </>
               ) : isSubscribed ? (
                 `Already subscribed in this browser for Tier ${tierLabel} ${tankName}. You can add another email below.`
               ) : (
-                `Get an email when Tier ${tierLabel} ${tankName} goes on sale on WoT EU. Double opt-in and one-click unsubscribe.`
+                `Get an email when Tier ${tierLabel} ${tankName} goes on sale on WoT EU. Confirm once to unlock 1-click alerts.`
               )}
             </CardDescription>
           </div>
@@ -153,12 +265,85 @@ export function TankSubscribeForm({
       </CardHeader>
 
       <CardContent>
-        {submittedEmail ? (
+        {verifiedEmail ? (
+          <div className="space-y-3">
+            {isSubscribed ? (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Button
+                  type="button"
+                  disabled
+                  className="bg-emerald-600 text-white opacity-100 dark:bg-emerald-600 animate-pop-in"
+                >
+                  <Check className="h-4 w-4" strokeWidth={2.5} />
+                  Alert Active
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={removing}
+                  onClick={handleInstantRemove}
+                  className="text-destructive hover:text-destructive border-destructive/30 hover:bg-destructive/10"
+                >
+                  {removing ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Removing...
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="h-4 w-4" />
+                      Remove Alert
+                    </>
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={openManageAlertsModal}
+                >
+                  Manage All Alerts
+                </Button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleInstantActivate}
+                >
+                  {submitting ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Activating...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-4 w-4" />
+                      Activate 1-Click Alert
+                    </>
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={openManageAlertsModal}
+                >
+                  Manage Alerts
+                </Button>
+              </div>
+            )}
+
+            {errorMsg && (
+              <Alert variant="destructive">
+                <AlertDescription>{errorMsg}</AlertDescription>
+              </Alert>
+            )}
+          </div>
+        ) : submittedEmail ? (
           <div className="space-y-3 animate-pop-in">
             <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs leading-relaxed text-emerald-700 dark:text-emerald-300">
-              Click the link in your email to activate your alert. If you
-              already confirmed this tank earlier, you&apos;re all set — check
-              your spam folder if nothing arrives within a minute.
+              Click the link in your email to activate your alert and unlock
+              instant 1-click alerts for all future tanks in this browser.
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <Button

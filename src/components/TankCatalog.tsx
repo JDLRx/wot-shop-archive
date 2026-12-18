@@ -15,6 +15,7 @@ import {
   ArrowUp,
   ArrowUpDown,
   Bell,
+  BellOff,
   Calendar,
   Check,
   CheckCircle2,
@@ -30,8 +31,14 @@ import {
   MailCheck,
   RotateCcw,
   Search,
+  Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
+import {
+  notifyAlertsChanged,
+  openManageAlertsModal,
+} from "@/components/ManageAlertsButton";
 import {
   TankMobileCard,
   TankRow,
@@ -444,14 +451,60 @@ export function TankCatalog({
     setCurrentPage(1);
   }
 
-  // Client-hydrated notice (from /api/confirm or /api/unsubscribe redirect), subscribed cookie,
-  // remembered email, and shareable URL query filters
+  // Client-hydrated notice (from /api/confirm or /api/unsubscribe redirect), verified 1-click session,
+  // subscribed cookie, remembered email, and shareable URL query filters
   const [notice, setNotice] = useState<string | null>(null);
   const [noticeTank, setNoticeTank] = useState<string | null>(null);
+  const [noticeTankTier, setNoticeTankTier] = useState<number | null>(null);
+  const [noticeCount, setNoticeCount] = useState<number | null>(null);
+  const [verifiedEmail, setVerifiedEmail] = useState<string | null>(null);
   const [subscribedIds, setSubscribedIds] = useState<Set<number>>(
     () => new Set()
   );
   const [pendingIds, setPendingIds] = useState<Set<number>>(() => new Set());
+  const [busyTankIds, setBusyTankIds] = useState<Set<number>>(() => new Set());
+  const [justActivatedId, setJustActivatedId] = useState<number | null>(null);
+  const [watchersOverrides, setWatchersOverrides] = useState<
+    Record<number, number>
+  >({});
+  const [instantToast, setInstantToast] = useState<{
+    tankId: number;
+    tankName: string;
+    kind: "added" | "removed";
+  } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [removingActiveAlert, setRemovingActiveAlert] = useState(false);
+
+  const showInstantToast = useCallback(
+    (tankId: number, tankName: string, kind: "added" | "removed") => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      setInstantToast({ tankId, tankName, kind });
+      toastTimerRef.current = setTimeout(() => {
+        setInstantToast(null);
+      }, 4500);
+    },
+    []
+  );
+
+  const refreshVerifiedSession = useCallback(async () => {
+    try {
+      const res = await fetch("/api/alerts/me", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.verified && data.email) {
+        setVerifiedEmail(data.email);
+        const ids = Array.isArray(data.subscriptions)
+          ? data.subscriptions.map((s: { tankId: number }) => s.tankId)
+          : [];
+        setSubscribedIds(new Set(ids));
+      } else {
+        setVerifiedEmail(null);
+        setSubscribedIds(new Set(readSubscribedFromBrowser()));
+      }
+    } catch {
+      // Fall back silently to cookie state
+    }
+  }, []);
 
   useEffect(() => {
     const ids = readSubscribedFromBrowser();
@@ -464,11 +517,17 @@ export function TankCatalog({
       setEmail(savedEmail);
     }
 
+    refreshVerifiedSession();
+
     const params = new URLSearchParams(window.location.search);
     const n = params.get("notice");
     const t = params.get("tank");
+    const tt = Number(params.get("tankTier"));
+    const cnt = params.get("count");
     if (n) setNotice(n);
     if (t) setNoticeTank(t);
+    if (Number.isInteger(tt) && tt > 0) setNoticeTankTier(tt);
+    if (cnt !== null && !Number.isNaN(Number(cnt))) setNoticeCount(Number(cnt));
 
     const qParam = params.get("q");
     if (qParam) setSearch(qParam);
@@ -527,7 +586,23 @@ export function TankCatalog({
     }
 
     urlHydratedRef.current = true;
-  }, []);
+
+    const onAlertsChanged = () => {
+      refreshVerifiedSession();
+    };
+    window.addEventListener("wotalerts:alerts-changed", onAlertsChanged);
+    return () => {
+      window.removeEventListener("wotalerts:alerts-changed", onAlertsChanged);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, [refreshVerifiedSession]);
+
+  function dismissNoticeModal() {
+    setNotice(null);
+    setNoticeTank(null);
+    setNoticeTankTier(null);
+    setNoticeCount(null);
+  }
 
   // Keep active filters & page shareable in the browser URL without triggering navigation
   useEffect(() => {
@@ -535,6 +610,8 @@ export function TankCatalog({
     const params = new URLSearchParams();
     if (notice) params.set("notice", notice);
     if (noticeTank) params.set("tank", noticeTank);
+    if (noticeTankTier) params.set("tankTier", String(noticeTankTier));
+    if (noticeCount !== null) params.set("count", String(noticeCount));
     if (deferredSearch.trim()) params.set("q", deferredSearch.trim());
     if (selectedTiers.size > 0) {
       params.set(
@@ -565,6 +642,8 @@ export function TankCatalog({
   }, [
     notice,
     noticeTank,
+    noticeTankTier,
+    noticeCount,
     deferredSearch,
     selectedTiers,
     selectedNations,
@@ -873,11 +952,120 @@ export function TankCatalog({
     }
   }, []);
 
-  const handleOpenSubscribe = useCallback((tank: TankWithSaleSummary) => {
-    setSubscribeTank(tank);
-    setSubFeedback(null);
-    setSubmittedEmail(null);
-  }, []);
+  const handleInstantRemove = useCallback(
+    async (tankId: number, tankName: string) => {
+      setRemovingActiveAlert(true);
+      setBusyTankIds((prev) => new Set([...prev, tankId]));
+      try {
+        const res = await fetch("/api/alerts/me", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tankId }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setSubscribedIds((prev) => {
+            const next = new Set(prev);
+            next.delete(tankId);
+            return next;
+          });
+          if (typeof data.watchersCount === "number") {
+            setWatchersOverrides((prev) => ({
+              ...prev,
+              [tankId]: data.watchersCount,
+            }));
+          }
+          setSubscribeTank(null);
+          notifyAlertsChanged();
+          showInstantToast(tankId, tankName, "removed");
+        } else {
+          const data = await res.json().catch(() => ({}));
+          setSubFeedback({
+            type: "error",
+            text: data.error || "Could not remove alert.",
+          });
+        }
+      } catch {
+        setSubFeedback({
+          type: "error",
+          text: "Network error. Please try again.",
+        });
+      } finally {
+        setRemovingActiveAlert(false);
+        setBusyTankIds((prev) => {
+          const next = new Set(prev);
+          next.delete(tankId);
+          return next;
+        });
+      }
+    },
+    [showInstantToast]
+  );
+
+  const handleOpenSubscribe = useCallback(
+    async (tank: TankWithSaleSummary) => {
+      // Verified browser session: 1-click instant subscribe on unsubscribed tanks!
+      if (verifiedEmail && !subscribedIds.has(tank.tankId)) {
+        setBusyTankIds((prev) => new Set([...prev, tank.tankId]));
+        try {
+          const res = await fetch("/api/subscribe", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ tankId: tank.tankId }),
+          });
+          const data = await res.json();
+          if (res.ok && data.status === "subscribed_instant") {
+            setSubscribedIds((prev) => new Set([...prev, tank.tankId]));
+            setPendingIds((prev) => {
+              const next = new Set(prev);
+              next.delete(tank.tankId);
+              return next;
+            });
+            if (typeof data.watchersCount === "number") {
+              setWatchersOverrides((prev) => ({
+                ...prev,
+                [tank.tankId]: data.watchersCount,
+              }));
+            }
+            setJustActivatedId(tank.tankId);
+            setTimeout(() => {
+              setJustActivatedId((curr) =>
+                curr === tank.tankId ? null : curr
+              );
+            }, 1400);
+            notifyAlertsChanged();
+            showInstantToast(tank.tankId, tank.name, "added");
+            return;
+          }
+          setSubscribeTank(tank);
+          setSubFeedback({
+            type: "error",
+            text: data.error || "Could not activate alert.",
+          });
+          setSubmittedEmail(null);
+        } catch {
+          setSubscribeTank(tank);
+          setSubFeedback({
+            type: "error",
+            text: "Network error. Please try again.",
+          });
+          setSubmittedEmail(null);
+        } finally {
+          setBusyTankIds((prev) => {
+            const next = new Set(prev);
+            next.delete(tank.tankId);
+            return next;
+          });
+        }
+        return;
+      }
+
+      setSubscribeTank(tank);
+      setSubFeedback(null);
+      setSubmittedEmail(null);
+    },
+    [verifiedEmail, subscribedIds, showInstantToast]
+  );
 
   async function handleSubscribe(e: React.FormEvent) {
     e.preventDefault();
@@ -898,6 +1086,17 @@ export function TankCatalog({
           type: "error",
           text: data.error || "Could not create alert subscription.",
         });
+      } else if (data.status === "subscribed_instant") {
+        setSubscribedIds((prev) => new Set([...prev, subscribeTank.tankId]));
+        if (typeof data.watchersCount === "number") {
+          setWatchersOverrides((prev) => ({
+            ...prev,
+            [subscribeTank.tankId]: data.watchersCount,
+          }));
+        }
+        setSubscribeTank(null);
+        notifyAlertsChanged();
+        showInstantToast(subscribeTank.tankId, subscribeTank.name, "added");
       } else {
         saveStoredEmail(trimmedEmail);
         setSubmittedEmail(trimmedEmail);
@@ -925,36 +1124,212 @@ export function TankCatalog({
       {/* Shared hidden SVG sprite so 50 rows reuse flag & class symbols */}
       <WotIconSprite />
 
-      {/* Redirect notices from confirm / unsubscribe */}
-      {notice === "confirmed" && (
-        <Alert>
-          <CheckCircle2 className="h-4 w-4" />
-          <AlertTitle>Subscription confirmed</AlertTitle>
-          <AlertDescription>
-            Email alerts are now active
-            {noticeTank ? ` for ${noticeTank}` : ""}. You will be notified
-            automatically when it goes on sale.
-          </AlertDescription>
-        </Alert>
-      )}
-      {notice === "unsubscribed" && (
-        <Alert>
-          <CheckCircle2 className="h-4 w-4" />
-          <AlertTitle>Unsubscribed</AlertTitle>
-          <AlertDescription>
-            You will no longer receive alerts
-            {noticeTank ? ` for ${noticeTank}` : ""}.
-          </AlertDescription>
-        </Alert>
-      )}
-      {notice === "invalid_token" && (
-        <Alert variant="destructive">
-          <AlertTriangle className="h-4 w-4" />
-          <AlertTitle>Invalid link</AlertTitle>
-          <AlertDescription>
-            That confirmation or unsubscribe link is invalid or already used.
-          </AlertDescription>
-        </Alert>
+      {/* Animated centered pop-up modal for email confirm / unsubscribe redirects */}
+      <Dialog
+        open={Boolean(notice)}
+        onOpenChange={(open) => {
+          if (!open) dismissNoticeModal();
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          {notice === "confirmed" ? (
+            <div className="space-y-5 py-2 text-center">
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border-2 border-emerald-500/40 bg-emerald-500/15 text-emerald-500 animate-pop-in">
+                <CheckCircle2 className="h-8 w-8" />
+              </div>
+
+              <DialogHeader className="sm:text-center">
+                <DialogTitle className="text-xl">Alert Activated!</DialogTitle>
+                <DialogDescription className="text-sm leading-relaxed">
+                  You&apos;re all set — we&apos;ll email you automatically as
+                  soon as{" "}
+                  <strong className="font-semibold text-foreground">
+                    {noticeTankTier && TIER_ROMAN[noticeTankTier]
+                      ? `Tier ${TIER_ROMAN[noticeTankTier]} `
+                      : ""}
+                    {noticeTank || "your tank"}
+                  </strong>{" "}
+                  returns to the WoT EU shop.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs leading-relaxed text-emerald-700 dark:text-emerald-300 flex items-start gap-2 text-left">
+                <Sparkles className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>
+                  <strong>1-Click Alerts unlocked!</strong> Your email is now
+                  verified in this browser — click <strong>Notify Me</strong> on
+                  any other tank to subscribe instantly without confirming
+                  again.
+                </span>
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <Button
+                  type="button"
+                  onClick={dismissNoticeModal}
+                  className="w-full bg-emerald-600 text-white hover:bg-emerald-500 dark:bg-emerald-600 dark:hover:bg-emerald-500 animate-pop-in"
+                >
+                  <Check className="h-4 w-4" strokeWidth={2.5} />
+                  Awesome — Back to Catalog
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismissNoticeModal();
+                    openManageAlertsModal();
+                  }}
+                  className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground cursor-pointer"
+                >
+                  View or manage all my alerts
+                </button>
+              </div>
+            </div>
+          ) : notice === "unsubscribed" ||
+            notice === "unsubscribed_all" ||
+            notice === "already_unsubscribed" ? (
+            <div className="space-y-5 py-2 text-center">
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border-2 border-border bg-secondary text-foreground animate-pop-in">
+                <BellOff className="h-8 w-8" />
+              </div>
+
+              <DialogHeader className="sm:text-center">
+                <DialogTitle className="text-xl">
+                  {notice === "unsubscribed_all"
+                    ? "Unsubscribed From All Alerts"
+                    : notice === "already_unsubscribed"
+                      ? "Already Unsubscribed"
+                      : "Alert Removed"}
+                </DialogTitle>
+                <DialogDescription className="text-sm leading-relaxed">
+                  {notice === "unsubscribed_all" ? (
+                    <>
+                      All{" "}
+                      {noticeCount && noticeCount > 0 ? (
+                        <strong className="font-semibold text-foreground">
+                          {noticeCount} tank alert
+                          {noticeCount === 1 ? "" : "s"}
+                        </strong>
+                      ) : (
+                        "active tank alerts"
+                      )}{" "}
+                      have been cancelled. You won&apos;t receive any more
+                      emails from WoTAlerts.
+                    </>
+                  ) : notice === "already_unsubscribed" ? (
+                    "That alert was already cancelled earlier — you will not receive any emails for it."
+                  ) : (
+                    <>
+                      You will no longer receive sale alerts for{" "}
+                      <strong className="font-semibold text-foreground">
+                        {noticeTank || "that tank"}
+                      </strong>
+                      .
+                    </>
+                  )}
+                </DialogDescription>
+              </DialogHeader>
+
+              <Button
+                type="button"
+                onClick={dismissNoticeModal}
+                className="w-full animate-pop-in"
+              >
+                <Check className="h-4 w-4" />
+                Got it — Back to Catalog
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-5 py-2 text-center">
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border-2 border-destructive/40 bg-destructive/15 text-destructive animate-pop-in">
+                <AlertTriangle className="h-8 w-8" />
+              </div>
+
+              <DialogHeader className="sm:text-center">
+                <DialogTitle className="text-xl">
+                  Link Expired or Invalid
+                </DialogTitle>
+                <DialogDescription className="text-sm leading-relaxed">
+                  That confirmation or management link is no longer valid or was
+                  already used. You can request a fresh link anytime.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-2 pt-1">
+                <Button
+                  type="button"
+                  onClick={dismissNoticeModal}
+                  className="w-full"
+                >
+                  Back to Catalog
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismissNoticeModal();
+                    openManageAlertsModal();
+                  }}
+                  className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground cursor-pointer"
+                >
+                  Open Manage Alerts
+                </button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Floating instant feedback toast for 1-click subscribe / unsubscribe */}
+      {instantToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-xl border border-emerald-500/35 bg-card/95 backdrop-blur-md px-4 py-3 shadow-lg animate-pop-in max-w-[calc(100vw-2rem)]"
+        >
+          <span
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
+              instantToast.kind === "added"
+                ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                : "bg-secondary text-muted-foreground"
+            }`}
+          >
+            {instantToast.kind === "added" ? (
+              <Check className="h-4 w-4" strokeWidth={2.5} />
+            ) : (
+              <BellOff className="h-3.5 w-3.5" />
+            )}
+          </span>
+          <div className="text-xs leading-snug min-w-0">
+            <div className="font-semibold text-foreground truncate">
+              {instantToast.kind === "added"
+                ? `Alert active for ${instantToast.tankName}`
+                : `Alert removed for ${instantToast.tankName}`}
+            </div>
+            <div className="text-[11px] text-muted-foreground truncate">
+              {instantToast.kind === "added"
+                ? `1-click alert saved (${verifiedEmail ?? "verified"})`
+                : "You won't be emailed for this tank"}
+            </div>
+          </div>
+          {instantToast.kind === "added" && (
+            <button
+              type="button"
+              onClick={() =>
+                handleInstantRemove(instantToast.tankId, instantToast.tankName)
+              }
+              className="shrink-0 text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground cursor-pointer"
+            >
+              Undo
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setInstantToast(null)}
+            aria-label="Dismiss notification"
+            className="shrink-0 text-muted-foreground hover:text-foreground cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
       )}
 
       {/* Header + live data freshness */}
@@ -1405,6 +1780,9 @@ npm run check:offers`}
                   item={item}
                   isSubscribed={isSubscribed}
                   isPending={isPending}
+                  isBusy={busyTankIds.has(item.tank.tankId)}
+                  justActivated={justActivatedId === item.tank.tankId}
+                  watchersCountOverride={watchersOverrides[item.tank.tankId]}
                   onOpenHistory={handleOpenHistory}
                   onOpenSubscribe={handleOpenSubscribe}
                 />
@@ -1533,6 +1911,9 @@ npm run check:offers`}
                       item={item}
                       isSubscribed={isSubscribed}
                       isPending={isPending}
+                      isBusy={busyTankIds.has(item.tank.tankId)}
+                      justActivated={justActivatedId === item.tank.tankId}
+                      watchersCountOverride={watchersOverrides[item.tank.tankId]}
                       onOpenHistory={handleOpenHistory}
                       onOpenSubscribe={handleOpenSubscribe}
                     />
@@ -1629,6 +2010,81 @@ npm run check:offers`}
                 >
                   Typed the wrong email? Try another address
                 </button>
+              </div>
+            </div>
+          ) : subscribeTank &&
+            verifiedEmail &&
+            subscribedIds.has(subscribeTank.tankId) ? (
+            <div className="space-y-5 py-1">
+              <DialogHeader>
+                <div className="flex items-center gap-2">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full border border-emerald-500/40 bg-emerald-500/15 text-emerald-500">
+                    <CheckCircle2 className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <DialogTitle>Alert Active</DialogTitle>
+                    <DialogDescription>
+                      Tier {TIER_ROMAN[subscribeTank.tier]} {subscribeTank.name}
+                    </DialogDescription>
+                  </div>
+                </div>
+              </DialogHeader>
+
+              <p className="text-sm text-muted-foreground leading-relaxed">
+                We&apos;ll email{" "}
+                <strong className="font-semibold text-foreground break-all">
+                  {verifiedEmail}
+                </strong>{" "}
+                the next time{" "}
+                <strong className="font-semibold text-foreground">
+                  {subscribeTank.name}
+                </strong>{" "}
+                goes on sale on WoT EU.
+              </p>
+
+              {subFeedback?.type === "error" && (
+                <Alert variant="destructive">
+                  <AlertDescription>{subFeedback.text}</AlertDescription>
+                </Alert>
+              )}
+
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={removingActiveAlert}
+                  onClick={() =>
+                    handleInstantRemove(
+                      subscribeTank.tankId,
+                      subscribeTank.name
+                    )
+                  }
+                  className="flex-1 text-destructive hover:text-destructive border-destructive/30 hover:bg-destructive/10"
+                >
+                  {removingActiveAlert ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Removing...
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="h-4 w-4" />
+                      Remove This Alert
+                    </>
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    setSubscribeTank(null);
+                    openManageAlertsModal();
+                  }}
+                  className="flex-1"
+                >
+                  <Bell className="h-4 w-4" />
+                  Manage All Alerts
+                </Button>
               </div>
             </div>
           ) : (

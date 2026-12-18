@@ -11,6 +11,10 @@ import {
   serializeSubscribedCookie,
   SUBSCRIBED_COOKIE_NAME,
 } from "@/lib/cookies";
+import {
+  createAlertSessionToken,
+  getAlertSessionCookieOptions,
+} from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -23,10 +27,12 @@ export async function GET(request: Request) {
   }
 
   const db = getDb();
+  // Also capture tank tier so the celebratory confirmation popup shows "Tier VIII Škoda T 56"
   const [row] = await db
     .select({
       sub: subscriptions,
       tankName: tanks.name,
+      tankTier: tanks.tier,
     })
     .from(subscriptions)
     .innerJoin(tanks, eq(subscriptions.tankId, tanks.tankId))
@@ -76,11 +82,21 @@ export async function GET(request: Request) {
   const target = new URL("/", url.origin);
   target.searchParams.set("notice", "confirmed");
   target.searchParams.set("tank", row.tankName);
+  target.searchParams.set("tankTier", String(row.tankTier));
 
   const response = NextResponse.redirect(target);
   response.cookies.set({
     ...getSubscribedCookieOptions(),
     value: serializeSubscribedCookie(mergedIds),
   });
+
+  // Set tamper-proof HttpOnly session cookie so future Notify Me clicks work in 1 click!
+  const sessionToken = createAlertSessionToken(row.sub.email);
+  if (sessionToken) {
+    response.cookies.set({
+      ...getAlertSessionCookieOptions(),
+      value: sessionToken,
+    });
+  }
   return response;
 }

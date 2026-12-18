@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Analytics } from "@vercel/analytics/next";
 import { BrandLogo } from "@/components/BrandLogo";
+import { ManageAlertsButton } from "@/components/ManageAlertsButton";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
@@ -110,10 +111,11 @@ export default function RootLayout({
                 </div>
               </Link>
 
-              <nav className="flex items-center gap-2">
+              <nav className="flex items-center gap-1.5 sm:gap-2">
                 <Button variant="ghost" size="sm" asChild>
                   <Link href="/">Catalog</Link>
                 </Button>
+                <ManageAlertsButton />
                 <ThemeToggle />
               </nav>
             </div>

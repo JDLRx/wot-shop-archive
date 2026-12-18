@@ -5,6 +5,12 @@ import {
   getClientIp,
   verifyAdminSecret,
 } from "@/lib/security";
+import {
+  createAlertSessionToken,
+  createManageToken,
+  verifyAlertSessionToken,
+  verifyManageToken,
+} from "@/lib/session";
 
 describe("security helpers", () => {
   const origSecret = process.env.ADMIN_SECRET;
@@ -77,5 +83,30 @@ describe("security helpers", () => {
 
     const emptyReq = new Request("http://localhost/api/subscribe");
     expect(getClientIp(emptyReq)).toBe("unknown");
+  });
+
+  it("signs and verifies alert session and manage magic-link tokens without cross-purpose reuse", () => {
+    process.env.ADMIN_SECRET = "test-signing-secret-xyz";
+
+    const sessionToken = createAlertSessionToken("Player@Example.com");
+    expect(sessionToken).toBeTruthy();
+    expect(verifyAlertSessionToken(sessionToken)).toBe("player@example.com");
+
+    // Tampered token is rejected
+    expect(verifyAlertSessionToken(`${sessionToken}x`)).toBeNull();
+
+    // Manage & unsubscribe-all tokens cannot be swapped across actions or used as session cookies
+    const manageToken = createManageToken("Player@Example.com", "manage");
+    const unsubToken = createManageToken(
+      "Player@Example.com",
+      "unsubscribe_all"
+    );
+    expect(verifyManageToken(manageToken, "manage")).toBe("player@example.com");
+    expect(verifyManageToken(manageToken, "unsubscribe_all")).toBeNull();
+    expect(verifyManageToken(unsubToken, "unsubscribe_all")).toBe(
+      "player@example.com"
+    );
+    expect(verifyManageToken(unsubToken, "manage")).toBeNull();
+    expect(verifyAlertSessionToken(manageToken)).toBeNull();
   });
 });

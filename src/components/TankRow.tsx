@@ -10,6 +10,7 @@ import {
   ExternalLink,
   History,
   Info,
+  Loader2,
 } from "lucide-react";
 import { NationFlag, TankClassIcon } from "@/components/WotIcons";
 import { Badge } from "@/components/ui/badge";
@@ -47,6 +48,9 @@ interface TankRowProps {
   item: IndexedTank;
   isSubscribed: boolean;
   isPending: boolean;
+  isBusy?: boolean;
+  justActivated?: boolean;
+  watchersCountOverride?: number;
   onOpenHistory: (tank: TankWithSaleSummary) => void;
   onOpenSubscribe: (tank: TankWithSaleSummary) => void;
 }
@@ -70,6 +74,9 @@ export const TankRow = memo(function TankRow({
   item,
   isSubscribed,
   isPending,
+  isBusy = false,
+  justActivated = false,
+  watchersCountOverride,
   onOpenHistory,
   onOpenSubscribe,
 }: TankRowProps) {
@@ -81,6 +88,7 @@ export const TankRow = memo(function TankRow({
     lastSoldDateStr,
     activeUntilStr,
   } = item;
+  const effectiveWatchers = watchersCountOverride ?? tank.watchersCount;
   const acquisition = getTankAcquisitionInfo(tank.tankId);
   const alertsDisabled = Boolean(acquisition?.disableAlerts);
   const isBattlePassSale = tank.lastSale?.channel === "battle_pass";
@@ -274,14 +282,14 @@ export const TankRow = memo(function TankRow({
         ) : (
           <span
             className={
-              tank.watchersCount > 0
+              effectiveWatchers > 0
                 ? "inline-flex items-center gap-1.5 text-sm font-semibold tabular-nums text-foreground"
                 : "inline-flex items-center gap-1.5 text-sm tabular-nums text-muted-foreground/60"
             }
-            title={`${tank.watchersCount} active alert subscriber(s)`}
+            title={`${effectiveWatchers} active alert subscriber(s)`}
           >
             <Bell className="h-3.5 w-3.5" />
-            {tank.watchersCount}
+            {effectiveWatchers}
           </span>
         )}
       </TableCell>
@@ -334,12 +342,27 @@ export const TankRow = memo(function TankRow({
                 Not Sold
               </Button>
             </span>
+          ) : isBusy ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled
+              className="px-2.5"
+            >
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Saving...
+            </Button>
           ) : isSubscribed ? (
             <Button
               type="button"
               variant="secondary"
               size="sm"
-              className="px-2.5"
+              className={`px-2.5 ${
+                justActivated
+                  ? "border border-emerald-600/40 bg-emerald-600/15 text-emerald-800 dark:text-emerald-300 animate-pop-in"
+                  : ""
+              }`}
               onClick={() => onOpenSubscribe(tank)}
             >
               <Check className="h-3.5 w-3.5" />
@@ -381,6 +404,9 @@ export const TankMobileCard = memo(function TankMobileCard({
   item,
   isSubscribed,
   isPending,
+  isBusy = false,
+  justActivated = false,
+  watchersCountOverride,
   onOpenHistory,
   onOpenSubscribe,
 }: TankRowProps) {
@@ -392,6 +418,7 @@ export const TankMobileCard = memo(function TankMobileCard({
     lastSoldDateStr,
     activeUntilStr,
   } = item;
+  const effectiveWatchers = watchersCountOverride ?? tank.watchersCount;
   const acquisition = getTankAcquisitionInfo(tank.tankId);
   const alertsDisabled = Boolean(acquisition?.disableAlerts);
   const isBattlePassSale = tank.lastSale?.channel === "battle_pass";
@@ -574,14 +601,14 @@ export const TankMobileCard = memo(function TankMobileCard({
         ) : (
           <span
             className={
-              tank.watchersCount > 0
+              effectiveWatchers > 0
                 ? "inline-flex items-center gap-1 text-xs font-semibold tabular-nums text-foreground"
                 : "inline-flex items-center gap-1 text-xs tabular-nums text-muted-foreground/70"
             }
-            title={`${tank.watchersCount} active alert subscriber(s)`}
+            title={`${effectiveWatchers} active alert subscriber(s)`}
           >
             <Bell className="h-3.5 w-3.5" />
-            {tank.watchersCount}
+            {effectiveWatchers}
           </span>
         )}
 
@@ -629,12 +656,27 @@ export const TankMobileCard = memo(function TankMobileCard({
               <BellOff className="h-3.5 w-3.5" />
               Not Sold
             </Button>
+          ) : isBusy ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled
+              className="h-8 px-2.5 text-xs"
+            >
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Saving...
+            </Button>
           ) : isSubscribed ? (
             <Button
               type="button"
               variant="secondary"
               size="sm"
-              className="h-8 px-2.5 text-xs"
+              className={`h-8 px-2.5 text-xs ${
+                justActivated
+                  ? "border border-emerald-600/40 bg-emerald-600/15 text-emerald-800 dark:text-emerald-300 animate-pop-in"
+                  : ""
+              }`}
               onClick={() => onOpenSubscribe(tank)}
             >
               <Check className="h-3.5 w-3.5" />
