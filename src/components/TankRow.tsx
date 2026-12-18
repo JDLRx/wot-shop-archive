@@ -84,6 +84,7 @@ export const TankRow = memo(function TankRow({
   const acquisition = getTankAcquisitionInfo(tank.tankId);
   const alertsDisabled = Boolean(acquisition?.disableAlerts);
   const isBattlePassSale = tank.lastSale?.channel === "battle_pass";
+  const isLootBoxSale = tank.lastSale?.channel === "loot_boxes";
 
   return (
     <TableRow className="tank-row">
@@ -145,13 +146,23 @@ export const TankRow = memo(function TankRow({
       <TableCell className="whitespace-nowrap">
         {tank.isOnSaleNow && tank.lastSale ? (
           <div className="space-y-1">
-            <Badge
-              variant="outline"
-              className="gap-1.5 border-emerald-700/25 bg-emerald-700/10 px-2 py-0 text-[10px] font-semibold tracking-wide leading-4 text-emerald-800 dark:border-emerald-400/30 dark:bg-emerald-400/15 dark:text-emerald-300"
-            >
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
-              ON SALE
-            </Badge>
+            {isLootBoxSale ? (
+              <Badge
+                variant="outline"
+                className="gap-1.5 border-fuchsia-700/25 bg-fuchsia-700/10 px-2 py-0 text-[10px] font-semibold tracking-wide leading-4 text-fuchsia-800 dark:border-fuchsia-400/30 dark:bg-fuchsia-400/15 dark:text-fuchsia-300"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-fuchsia-600 dark:bg-fuchsia-400" />
+                IN BOXES
+              </Badge>
+            ) : (
+              <Badge
+                variant="outline"
+                className="gap-1.5 border-emerald-700/25 bg-emerald-700/10 px-2 py-0 text-[10px] font-semibold tracking-wide leading-4 text-emerald-800 dark:border-emerald-400/30 dark:bg-emerald-400/15 dark:text-emerald-300"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
+                ON SALE
+              </Badge>
+            )}
             {activeUntilStr && (
               <div className="text-xs text-muted-foreground">
                 {activeUntilStr}
@@ -235,6 +246,13 @@ export const TankRow = memo(function TankRow({
                     className="border-amber-700/30 bg-amber-600/10 px-1.5 py-0 text-[10px] font-semibold leading-4 text-amber-800 dark:border-amber-400/30 dark:bg-amber-400/15 dark:text-amber-300"
                   >
                     Battle Pass
+                  </Badge>
+                ) : isLootBoxSale ? (
+                  <Badge
+                    variant="outline"
+                    className="border-fuchsia-700/30 bg-fuchsia-600/10 px-1.5 py-0 text-[10px] font-semibold leading-4 text-fuchsia-800 dark:border-fuchsia-400/30 dark:bg-fuchsia-400/15 dark:text-fuchsia-300"
+                  >
+                    Loot Boxes
                   </Badge>
                 ) : (
                   <span className="truncate">{price.sublabel}</span>
@@ -377,6 +395,7 @@ export const TankMobileCard = memo(function TankMobileCard({
   const acquisition = getTankAcquisitionInfo(tank.tankId);
   const alertsDisabled = Boolean(acquisition?.disableAlerts);
   const isBattlePassSale = tank.lastSale?.channel === "battle_pass";
+  const isLootBoxSale = tank.lastSale?.channel === "loot_boxes";
 
   return (
     <div className="tank-row rounded-xl border bg-card p-3.5 space-y-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none">
@@ -435,19 +454,36 @@ export const TankMobileCard = memo(function TankMobileCard({
         </div>
 
         {tank.isOnSaleNow && tank.lastSale ? (
-          <Badge
-            variant="outline"
-            className="shrink-0 gap-1 border-emerald-700/25 bg-emerald-700/10 px-1.5 py-0 text-[10px] font-semibold leading-4 text-emerald-800 dark:border-emerald-400/30 dark:bg-emerald-400/15 dark:text-emerald-300"
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
-            ON SALE
-          </Badge>
+          isLootBoxSale ? (
+            <Badge
+              variant="outline"
+              className="shrink-0 gap-1 border-fuchsia-700/25 bg-fuchsia-700/10 px-1.5 py-0 text-[10px] font-semibold leading-4 text-fuchsia-800 dark:border-fuchsia-400/30 dark:bg-fuchsia-400/15 dark:text-fuchsia-300"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-fuchsia-600 dark:bg-fuchsia-400" />
+              IN BOXES
+            </Badge>
+          ) : (
+            <Badge
+              variant="outline"
+              className="shrink-0 gap-1 border-emerald-700/25 bg-emerald-700/10 px-1.5 py-0 text-[10px] font-semibold leading-4 text-emerald-800 dark:border-emerald-400/30 dark:bg-emerald-400/15 dark:text-emerald-300"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
+              ON SALE
+            </Badge>
+          )
         ) : acquisition ? (
           <Badge
             variant="outline"
             className={`shrink-0 px-1.5 py-0 text-[10px] font-semibold leading-4 ${getAcquisitionBadgeClasses(acquisition.tone)}`}
           >
             {acquisition.badgeLabel}
+          </Badge>
+        ) : isLootBoxSale ? (
+          <Badge
+            variant="outline"
+            className="shrink-0 border-fuchsia-700/30 bg-fuchsia-600/10 px-1.5 py-0 text-[10px] font-semibold leading-4 text-fuchsia-800 dark:border-fuchsia-400/30 dark:bg-fuchsia-400/15 dark:text-fuchsia-300"
+          >
+            Loot Boxes
           </Badge>
         ) : isBattlePassSale ? (
           <Badge

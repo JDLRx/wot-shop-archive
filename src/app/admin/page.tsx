@@ -287,6 +287,7 @@ export default function AdminPage() {
                     <SelectItem value="auction">Auction</SelectItem>
                     <SelectItem value="trade_in">Trade-In</SelectItem>
                     <SelectItem value="battle_pass">Battle Pass</SelectItem>
+                    <SelectItem value="loot_boxes">Loot Boxes</SelectItem>
                     <SelectItem value="event">Special Event</SelectItem>
                     <SelectItem value="other">Other</SelectItem>
                   </SelectContent>

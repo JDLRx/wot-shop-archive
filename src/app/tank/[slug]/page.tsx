@@ -424,15 +424,24 @@ export default async function TankDetailPage({
               </Badge>
               <Badge variant="outline">{nationLabel}</Badge>
               <Badge variant="outline">{typeLabel}</Badge>
-              {isOnSaleNow && (
-                <Badge
-                  variant="outline"
-                  className="gap-1.5 border-emerald-700/25 bg-emerald-700/10 font-semibold text-emerald-800 dark:border-emerald-400/30 dark:bg-emerald-400/15 dark:text-emerald-300"
-                >
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
-                  ON SALE NOW
-                </Badge>
-              )}
+              {isOnSaleNow &&
+                (latestSale?.channel === "loot_boxes" ? (
+                  <Badge
+                    variant="outline"
+                    className="gap-1.5 border-fuchsia-700/25 bg-fuchsia-700/10 font-semibold text-fuchsia-800 dark:border-fuchsia-400/30 dark:bg-fuchsia-400/15 dark:text-fuchsia-300"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-fuchsia-600 dark:bg-fuchsia-400" />
+                    IN LOOT BOXES NOW
+                  </Badge>
+                ) : (
+                  <Badge
+                    variant="outline"
+                    className="gap-1.5 border-emerald-700/25 bg-emerald-700/10 font-semibold text-emerald-800 dark:border-emerald-400/30 dark:bg-emerald-400/15 dark:text-emerald-300"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
+                    ON SALE NOW
+                  </Badge>
+                ))}
               {acquisition && (
                 <Badge
                   variant="outline"

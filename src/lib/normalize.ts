@@ -83,6 +83,7 @@ export const CHANNEL_LABELS: Record<string, string> = {
   auction: "Auction",
   trade_in: "Trade-In",
   battle_pass: "Battle Pass",
+  loot_boxes: "Loot Boxes",
   event: "Special Event",
   other: "Other",
 };
@@ -395,18 +396,27 @@ export function getTankAcquisitionInfo(
   return PERMANENT_ACQUISITION_MAP.get(tankId) ?? null;
 }
 
+const LOOT_BOX_SIGNAL_RE =
+  /\b(large box(?:es)?|loot box(?:es)?|emerald box(?:es)?|emerald chests?|serpentine box(?:es)?|shamrock box(?:es)?|raumfalte|engineer'?s? crates?|footlockers?|holiday ops.*box(?:es)?)\b/i;
+
 /**
  * Normalize sale channel while cleanly classifying historical Battle Pass
- * Special Chapter announcements even if originally stored as `premium_shop`.
+ * Special Chapters and Loot Box events even if originally stored as
+ * `premium_shop` or `event`.
  */
 export function resolveSaleChannel(
   channel: string,
   sourceUrl?: string | null,
   sourceTitle?: string | null
 ): string {
+  if (channel === "loot_boxes") return "loot_boxes";
   if (channel === "battle_pass") return "battle_pass";
   const url = (sourceUrl ?? "").toLowerCase();
   const title = (sourceTitle ?? "").toLowerCase();
+  const combined = `${url.replace(/[-_/]+/g, " ")} ${title}`;
+  if (LOOT_BOX_SIGNAL_RE.test(combined)) {
+    return "loot_boxes";
+  }
   if (url.includes("battle-pass") || /\bbattle pass\b/.test(title)) {
     return "battle_pass";
   }

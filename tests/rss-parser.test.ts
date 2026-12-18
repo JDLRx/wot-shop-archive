@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { heuristicVerifyOffers } from "@/lib/ai-verifier";
-import { normalizeTankName } from "@/lib/normalize";
+import { normalizeTankName, resolveSaleChannel } from "@/lib/normalize";
 import {
   isCandidateOfferArticle,
   matchCandidateTanks,
@@ -187,5 +187,48 @@ describe("WoT EU RSS & Offer Parser", () => {
 
     expect(verified.isTankSale).toBe(false);
     expect(verified.offers).toHaveLength(0);
+  });
+
+  it("extracts rich-article Holiday Ops Large Box tanks and classifies them as loot_boxes", () => {
+    const richBoxHtml = `<html><head>
+      <meta property="og:title" content="Large Boxes: Everything You Love and More" />
+      <meta property="og:description" content="Holiday Ops 2027 Large Boxes with Premium vehicles." />
+    </head><body><main>
+      <div class="default-tooltip-src">
+        <div class="default-tooltip_title"><div class="badge">\u200B</div>\u00A0XM94 Shadow</div>
+        <div class="default-tooltip_text">Tier\u00A0VIII Premium American medium tank with a\u00A0Garage slot.</div>
+      </div>
+    </main></body></html>`;
+
+    const parsed = parseOfferArticleHtml(
+      richBoxHtml,
+      "https://worldoftanks.eu/en/news/general-news/holiday-ops-2027-large-boxes/"
+    );
+    expect(parsed.channelHint).toBe("loot_boxes");
+    expect(parsed.goldTankSpans).toContain("XM94 Shadow");
+
+    const matches = matchCandidateTanks(parsed, [
+      ...MASTER_TANKS,
+      {
+        tankId: 70689,
+        name: "XM94 Shadow",
+        shortName: "Shadow",
+        normalizedName: normalizeTankName("XM94 Shadow"),
+        tier: 8,
+        nation: "usa",
+        type: "mediumTank",
+        isPremium: true,
+        isGift: false,
+        priceGold: null,
+      },
+    ]);
+    expect(matches.map((m) => m.name)).toContain("XM94 Shadow");
+    expect(
+      resolveSaleChannel(
+        "premium_shop",
+        "https://worldoftanks.eu/en/news/specials/holiday-ops-large-boxes-december-2024/",
+        "Holiday Ops 2025: Large Boxes—Treat Yourself!"
+      )
+    ).toBe("loot_boxes");
   });
 });

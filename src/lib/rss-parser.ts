@@ -29,6 +29,7 @@ export interface ParsedOfferArticle {
     | "auction"
     | "trade_in"
     | "battle_pass"
+    | "loot_boxes"
     | "event"
     | "other";
   cleanBodyText: string;
@@ -48,7 +49,7 @@ export interface CandidateTankMatch {
 }
 
 const OFFER_KEYWORDS =
-  /\b(offer|offers|premium|shop|sale|sales|gold|bundle|bundles|auction|trade[- ]?in|assembly shop|festive|specials|store|vehicle|tank|tanks)\b/i;
+  /\b(offer|offers|premium|shop|sale|sales|gold|bundle|bundles|auction|trade[- ]?in|assembly shop|festive|specials|store|vehicle|tank|tanks|large boxes|loot boxes|emerald boxes|emerald chests|crates|cargo)\b/i;
 
 const EXCLUDE_TITLE_KEYWORDS =
   /\b(micropatch|patch notes|update \d|common test|twitch drops|esports|invitational|tournament|merch|apparel|tank models|streams|wallpapers|music)\b/i;
@@ -201,22 +202,53 @@ export function parseOfferArticleHtml(
       ? new Date(sortedTs[sortedTs.length - 1] * 1000)
       : null;
 
-  // Wargaming marks premium tanks with span.content-tank_name__gold
-  const goldTankSpans = uniqueStrings(
-    $("span.content-tank_name__gold")
-      .map((_, el) => $(el).text().trim())
-      .get()
-  );
+  // Wargaming marks premium tanks with span.content-tank_name__gold on classic articles,
+  // and with .default-tooltip_title / .vehicle-name on newer Rich Article pages (e.g. Holiday Ops Large Boxes)
+  const cleanRichText = (raw: string) =>
+    raw
+      .replace(/[\u200B-\u200D\uFEFF]/g, "")
+      .replace(/\u00A0/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
 
-  const allTankSpans = uniqueStrings(
-    $("span.content-tank_name")
-      .map((_, el) => $(el).text().trim())
-      .get()
-  );
+  const richArticleVehicleTitles: string[] = [];
+  $(".default-tooltip_title").each((_, el) => {
+    const titleText = cleanRichText($(el).text());
+    const siblingDesc = cleanRichText(
+      $(el).siblings(".default-tooltip_text").text()
+    );
+    if (
+      titleText &&
+      titleText.length <= 80 &&
+      (!siblingDesc || /\btier\b/i.test(siblingDesc))
+    ) {
+      richArticleVehicleTitles.push(titleText);
+    }
+  });
+  $(".vehicle-name").each((_, el) => {
+    const text = cleanRichText($(el).text());
+    if (text && text.length >= 2 && text.length <= 80) {
+      richArticleVehicleTitles.push(text);
+    }
+  });
+
+  const goldTankSpans = uniqueStrings([
+    ...$("span.content-tank_name__gold")
+      .map((_, el) => cleanRichText($(el).text()))
+      .get(),
+    ...richArticleVehicleTitles,
+  ]);
+
+  const allTankSpans = uniqueStrings([
+    ...$("span.content-tank_name")
+      .map((_, el) => cleanRichText($(el).text()))
+      .get(),
+    ...richArticleVehicleTitles,
+  ]);
 
   const sectionHeadings = uniqueStrings(
     $("h1, h2, h3, h4")
-      .map((_, el) => $(el).text().replace(/\s+/g, " ").trim())
+      .map((_, el) => cleanRichText($(el).text()))
       .get()
       .filter((t) => t.length >= 2 && t.length <= 120)
   );
@@ -229,14 +261,17 @@ export function parseOfferArticleHtml(
         ? $("main").first()
         : $("body");
 
-  const cleanBodyText = mainContainer
-    .text()
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 10000);
+  const richVehicleSummary =
+    richArticleVehicleTitles.length > 0
+      ? ` Featured vehicles in article widgets: ${uniqueStrings(richArticleVehicleTitles).join(", ")}. `
+      : "";
+
+  const cleanBodyText = (
+    richVehicleSummary + cleanRichText(mainContainer.text())
+  ).slice(0, 10000);
 
   const channelHint = detectChannelHint(
-    `${title} ${ogDescription} ${cleanBodyText.slice(0, 3000)}`
+    `${url.replace(/[-_/]+/g, " ")} ${title} ${ogDescription} ${cleanBodyText.slice(0, 3000)}`
   );
 
   return {
@@ -290,6 +325,13 @@ function detectChannelHint(
   text: string
 ): ParsedOfferArticle["channelHint"] {
   const lower = text.toLowerCase();
+  if (
+    /\b(large box(?:es)?|loot box(?:es)?|emerald box(?:es)?|emerald chests?|serpentine box(?:es)?|shamrock box(?:es)?|raumfalte|engineer'?s? crates?|footlockers?)\b/.test(
+      lower
+    )
+  ) {
+    return "loot_boxes";
+  }
   if (/\btrade[- ]?in\b/.test(lower)) return "trade_in";
   if (/\bauction\b/.test(lower)) return "auction";
   if (

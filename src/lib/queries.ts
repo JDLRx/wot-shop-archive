@@ -226,7 +226,8 @@ async function fetchTanksWithSalesUncached(includeTechTree: boolean): Promise<{
         currency,
         starts_at,
         ends_at,
-        source_url
+        source_url,
+        source_title
       FROM sales
       ORDER BY tank_id, starts_at DESC, id DESC
     )
@@ -240,6 +241,7 @@ async function fetchTanksWithSalesUncached(includeTechTree: boolean): Promise<{
       l.starts_at,
       l.ends_at,
       l.source_url,
+      l.source_title,
       s.sale_count,
       s.is_on_sale_now
     FROM latest l
@@ -268,6 +270,7 @@ async function fetchTanksWithSalesUncached(includeTechTree: boolean): Promise<{
     starts_at: string | Date;
     ends_at: string | Date | null;
     source_url: string | null;
+    source_title: string | null;
     sale_count: number | string;
     is_on_sale_now: boolean;
   }
@@ -299,7 +302,11 @@ async function fetchTanksWithSalesUncached(includeTechTree: boolean): Promise<{
         stat && startsAtIso
           ? {
               id: Number(stat.id),
-              channel: resolveSaleChannel(stat.channel, stat.source_url),
+              channel: resolveSaleChannel(
+                stat.channel,
+                stat.source_url,
+                stat.source_title
+              ),
               priceLabel: stat.price_label,
               priceAmount: stat.price_amount,
               currency: stat.currency,

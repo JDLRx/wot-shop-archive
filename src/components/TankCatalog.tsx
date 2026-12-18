@@ -114,12 +114,19 @@ interface TankHistoryEntry {
 
 type SortField = "lastSold" | "price" | "watchers" | "tier" | "name";
 type SortDir = "asc" | "desc";
-type SourceFilter = "all" | "shop" | "battle_pass" | "event" | "rewards";
+type SourceFilter =
+  | "all"
+  | "shop"
+  | "battle_pass"
+  | "loot_boxes"
+  | "event"
+  | "rewards";
 
 const VALID_SOURCE_FILTERS = new Set<SourceFilter>([
   "all",
   "shop",
   "battle_pass",
+  "loot_boxes",
   "event",
   "rewards",
 ]);
@@ -134,6 +141,7 @@ function getTankSourceGroup(
       : "rewards";
   }
   const ch = tank.lastSale?.channel;
+  if (ch === "loot_boxes") return "loot_boxes";
   if (ch === "battle_pass") return "battle_pass";
   if (ch === "event") return "event";
   if (!tank.lastSale && isBattlePassTokenTank(tank.tankId)) {
@@ -352,22 +360,25 @@ export function TankCatalog({
   const urlHydratedRef = useRef(false);
   const catalogTopRef = useRef<HTMLDivElement | null>(null);
 
-  const { onSaleCount, battlePassCount, eventCount, rewardsCount } =
+  const { onSaleCount, battlePassCount, lootBoxesCount, eventCount, rewardsCount } =
     useMemo(() => {
       let onSale = 0;
       let bp = 0;
+      let boxes = 0;
       let ev = 0;
       let rewards = 0;
       for (const t of initialTanks) {
         if (t.isOnSaleNow) onSale++;
         const group = getTankSourceGroup(t);
         if (group === "battle_pass") bp++;
+        else if (group === "loot_boxes") boxes++;
         else if (group === "event") ev++;
         else if (group === "rewards") rewards++;
       }
       return {
         onSaleCount: onSale,
         battlePassCount: bp,
+        lootBoxesCount: boxes,
         eventCount: ev,
         rewardsCount: rewards,
       };
@@ -1174,6 +1185,13 @@ npm run check:offers`}
                           : "Battle Pass",
                     },
                     {
+                      key: "loot_boxes",
+                      label:
+                        lootBoxesCount > 0
+                          ? `Loot Boxes (${lootBoxesCount})`
+                          : "Loot Boxes",
+                    },
+                    {
                       key: "event",
                       label:
                         eventCount > 0 ? `Events (${eventCount})` : "Events",
@@ -1201,9 +1219,11 @@ npm run check:offers`}
                         active
                           ? tab.key === "battle_pass"
                             ? "bg-amber-600/15 text-amber-800 ring-1 ring-amber-700/30 dark:bg-amber-400/20 dark:text-amber-300 dark:ring-amber-400/35"
-                            : tab.key === "rewards"
-                              ? "bg-indigo-600/15 text-indigo-800 ring-1 ring-indigo-700/30 dark:bg-indigo-400/20 dark:text-indigo-300 dark:ring-indigo-400/35"
-                              : "bg-primary text-primary-foreground shadow-xs"
+                            : tab.key === "loot_boxes"
+                              ? "bg-fuchsia-600/15 text-fuchsia-800 ring-1 ring-fuchsia-700/30 dark:bg-fuchsia-400/20 dark:text-fuchsia-300 dark:ring-fuchsia-400/35"
+                              : tab.key === "rewards"
+                                ? "bg-indigo-600/15 text-indigo-800 ring-1 ring-indigo-700/30 dark:bg-indigo-400/20 dark:text-indigo-300 dark:ring-indigo-400/35"
+                                : "bg-primary text-primary-foreground shadow-xs"
                           : "text-muted-foreground hover:bg-accent hover:text-foreground"
                       }`}
                     >
