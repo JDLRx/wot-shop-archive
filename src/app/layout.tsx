@@ -12,6 +12,7 @@ const siteBaseUrl = getSiteBaseUrl();
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteBaseUrl),
+  applicationName: "WoTAlerts",
   title: {
     default: "WoTAlerts | World of Tanks EU Tank Sales & Alerts",
     template: "%s | WoTAlerts",
@@ -28,6 +29,20 @@ export const metadata: Metadata = {
   ],
   alternates: {
     canonical: "/",
+  },
+  manifest: "/manifest.webmanifest",
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "48x48", type: "image/x-icon" },
+      { url: "/favicon-48x48.png", sizes: "48x48", type: "image/png" },
+      { url: "/favicon-96x96.png", sizes: "96x96", type: "image/png" },
+      { url: "/icon-192x192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icon.svg", type: "image/svg+xml" },
+    ],
+    shortcut: ["/favicon.ico"],
+    apple: [
+      { url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
+    ],
   },
   openGraph: {
     type: "website",

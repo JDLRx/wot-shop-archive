@@ -1,0 +1,23 @@
+{
+  "name": "WoTAlerts",
+  "short_name": "WoTAlerts",
+  "description": "World of Tanks EU premium tank sale history and restock email alerts.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1c1d21",
+  "theme_color": "#1c1d21",
+  "icons": [
+    {
+      "src": "/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
