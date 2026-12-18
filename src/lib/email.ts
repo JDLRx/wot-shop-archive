@@ -65,10 +65,15 @@ export async function sendEmail(msg: EmailMessage): Promise<void> {
     return;
   }
 
+  const explicitReplyTo = process.env.EMAIL_REPLY_TO?.trim();
+  const smtpUser = process.env.SMTP_USER?.trim();
+  const replyTo =
+    explicitReplyTo || (smtpUser && smtpUser.includes("@") ? smtpUser : undefined);
+
   const transporter = getTransporter();
   await transporter.sendMail({
     from,
-    replyTo: process.env.SMTP_USER,
+    ...(replyTo ? { replyTo } : {}),
     to: msg.to,
     subject: msg.subject,
     text: msg.text,
