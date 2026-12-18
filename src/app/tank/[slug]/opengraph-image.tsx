@@ -7,7 +7,7 @@ import {
 } from "@/lib/normalize";
 import { getTankBySlug } from "@/lib/queries";
 
-export const alt = "WOT Alerts — Tank Sale History & Restock Alerts";
+export const alt = "WoTAlerts — Tank Sale History & Restock Alerts";
 export const size = {
   width: 1200,
   height: 630,
@@ -206,28 +206,17 @@ export default async function TankOpenGraphImage({
                 />
               </svg>
             </div>
-            <div style={{ display: "flex", flexDirection: "column" }}>
-              <span
-                style={{
-                  fontSize: "40px",
-                  fontWeight: 800,
-                  letterSpacing: "-0.025em",
-                  lineHeight: 1.05,
-                  color: "#ffffff",
-                }}
-              >
-                WOT Alerts
-              </span>
-              <span
-                style={{
-                  fontSize: "15px",
-                  color: "#9ca3af",
-                  marginTop: "4px",
-                }}
-              >
-                wotalerts.vercel.app
-              </span>
-            </div>
+            <span
+              style={{
+                fontSize: "42px",
+                fontWeight: 800,
+                letterSpacing: "-0.025em",
+                lineHeight: 1,
+                color: "#ffffff",
+              }}
+            >
+              WoTAlerts
+            </span>
           </div>
 
           {/* Floating tank-specific notification toast */}

@@ -31,15 +31,15 @@ export const metadata: Metadata = {
   },
   openGraph: {
     type: "website",
-    siteName: "WOT Alerts",
-    title: "WOT Alerts | Tank Sales & Restock Notifications",
+    siteName: "WoTAlerts",
+    title: "WoTAlerts | Tank Sales & Restock Notifications",
     description:
       "Back in the shop? You'll know first. Register your email for any World of Tanks vehicle and get alerted as soon as it goes on sale.",
     url: "/",
   },
   twitter: {
     card: "summary_large_image",
-    title: "WOT Alerts | Tank Sales & Restock Notifications",
+    title: "WoTAlerts | Tank Sales & Restock Notifications",
     description:
       "Back in the shop? You'll know first. Register your email for any World of Tanks vehicle and get alerted as soon as it goes on sale.",
   },
