@@ -183,6 +183,9 @@ export async function POST(request: Request) {
       to: email,
       tankName: tank.name,
       tankTier: tank.tier,
+      tankNation: tank.nation,
+      tankType: tank.type,
+      tankBigIcon: tank.bigIcon,
       verifyToken,
       unsubscribeToken,
     });

@@ -1,5 +1,10 @@
 import nodemailer from "nodemailer";
-import { formatChannel, TIER_ROMAN } from "@/lib/normalize";
+import {
+  formatChannel,
+  formatNation,
+  formatTankType,
+  TIER_ROMAN,
+} from "@/lib/normalize";
 import { sanitizeHttpUrl } from "@/lib/security";
 
 export interface EmailMessage {
@@ -86,6 +91,9 @@ export async function sendVerificationEmail(params: {
   to: string;
   tankName: string;
   tankTier: number;
+  tankNation?: string | null;
+  tankType?: string | null;
+  tankBigIcon?: string | null;
   verifyToken: string;
   unsubscribeToken: string;
 }): Promise<void> {
@@ -93,6 +101,14 @@ export async function sendVerificationEmail(params: {
   const verifyUrl = `${baseUrl}/api/confirm?token=${encodeURIComponent(params.verifyToken)}`;
   const unsubUrl = `${baseUrl}/api/unsubscribe?token=${encodeURIComponent(params.unsubscribeToken)}`;
   const tierLabel = TIER_ROMAN[params.tankTier] ?? String(params.tankTier);
+  const logoUrl = `${baseUrl}/favicon-96x96.png`;
+  const tankIconUrl = sanitizeHttpUrl(params.tankBigIcon);
+  const metaParts = [
+    `Tier ${tierLabel}`,
+    params.tankNation ? formatNation(params.tankNation) : null,
+    params.tankType ? formatTankType(params.tankType) : null,
+  ].filter(Boolean);
+  const metaLine = metaParts.join(" &middot; ");
 
   await sendEmail({
     to: params.to,
@@ -110,7 +126,7 @@ export async function sendVerificationEmail(params: {
       `Confirm your alert here:`,
       verifyUrl,
       "",
-      `Once confirmed, you will receive an email when ${params.tankName} appears in the EU shop or in-game offers.`,
+      `Once confirmed, WoTAlerts checks official World of Tanks EU offers every 2 hours and emails you automatically when ${params.tankName} returns.`,
       "",
       `If you did not request this, you can ignore this message or cancel it here:`,
       unsubUrl,
@@ -118,25 +134,84 @@ export async function sendVerificationEmail(params: {
       `— WoTAlerts (${baseUrl})`,
     ].join("\n"),
     html: `
-      <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#171717;background:#ffffff;line-height:1.6;">
-        <p style="margin:0 0 16px;font-size:13px;font-weight:600;color:#525252;letter-spacing:0.02em;">WoTAlerts &middot; World of Tanks EU</p>
-        <h1 style="margin:0 0 12px;font-size:20px;font-weight:700;color:#0a0a0a;">Confirm your alert for Tier ${escapeHtml(tierLabel)} ${escapeHtml(params.tankName)}</h1>
-        <p style="margin:0 0 16px;font-size:15px;color:#262626;">
-          You asked to be notified when <strong>Tier ${escapeHtml(tierLabel)} ${escapeHtml(params.tankName)}</strong> goes on sale on the World of Tanks EU server.
-        </p>
-        <p style="margin:20px 0;">
-          <a href="${verifyUrl}" style="display:inline-block;padding:10px 18px;background:#171717;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;border-radius:6px;">
-            Confirm alert subscription
-          </a>
-        </p>
-        <p style="margin:0 0 16px;font-size:13px;color:#525252;word-break:break-all;">
-          Or open this link directly:<br />
-          <a href="${verifyUrl}" style="color:#171717;">${escapeHtml(verifyUrl)}</a>
-        </p>
-        <hr style="border:none;border-top:1px solid #e5e5e5;margin:24px 0 16px;" />
-        <p style="margin:0;font-size:12px;color:#737373;">
-          Didn&apos;t request this? Ignore this email or <a href="${unsubUrl}" style="color:#525252;">cancel the request</a>.
-        </p>
+      <div style="margin:0;padding:24px 12px;background:#0d0e11;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+        <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="max-width:540px;margin:0 auto;background:#16181d;border:1px solid #272a33;border-radius:14px;overflow:hidden;">
+          <tr>
+            <td style="padding:20px 24px 16px;border-bottom:1px solid #242730;">
+              <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
+                <tr>
+                  <td valign="middle">
+                    <table cellpadding="0" cellspacing="0" role="presentation">
+                      <tr>
+                        <td style="padding-right:10px;">
+                          <img src="${logoUrl}" alt="WoTAlerts" width="32" height="32" style="display:block;width:32px;height:32px;border-radius:8px;" />
+                        </td>
+                        <td>
+                          <div style="font-size:16px;font-weight:700;color:#f4f4f5;line-height:1.15;">WoTAlerts</div>
+                          <div style="font-size:11px;color:#8b8f9c;margin-top:2px;">World of Tanks EU</div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td align="right" valign="middle">
+                    <span style="display:inline-block;background:#132c24;color:#34d399;border:1px solid #1d5c45;font-size:10px;font-weight:700;letter-spacing:0.06em;padding:3px 9px;border-radius:999px;">ALERT VERIFICATION</span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:24px;">
+              <h1 style="margin:0 0 8px;font-size:21px;font-weight:700;color:#ffffff;letter-spacing:-0.01em;line-height:1.3;">
+                Confirm your ${escapeHtml(params.tankName)} alert
+              </h1>
+              <p style="margin:0 0 18px;font-size:14px;color:#a1a1aa;line-height:1.6;">
+                Click below to confirm. We check official World of Tanks EU offers every 2 hours and notify you automatically when this tank returns.
+              </p>
+              <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="background:#1e2028;border:1px solid #2e323d;border-radius:10px;margin:0 0 22px;">
+                <tr>
+                  <td style="padding:14px 16px;">
+                    <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
+                      <tr>
+                        ${
+                          tankIconUrl
+                            ? `<td width="104" valign="middle" style="padding-right:14px;">
+                                 <div style="background:#13151a;border:1px solid #2a2e38;border-radius:8px;padding:6px;text-align:center;">
+                                   <img src="${tankIconUrl}" alt="${escapeHtml(params.tankName)}" width="90" height="56" style="display:block;width:90px;height:56px;object-fit:contain;margin:0 auto;" />
+                                 </div>
+                               </td>`
+                            : ""
+                        }
+                        <td valign="middle">
+                          <div style="font-size:16px;font-weight:700;color:#ffffff;line-height:1.3;">${escapeHtml(params.tankName)}</div>
+                          <div style="font-size:12px;color:#9ca3af;margin-top:3px;">${metaLine}</div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+              <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
+                <tr>
+                  <td>
+                    <a href="${verifyUrl}" style="display:inline-block;padding:12px 24px;background:#10b981;color:#052e16;text-decoration:none;font-size:14px;font-weight:700;border-radius:8px;">
+                      Confirm Alert Subscription &rarr;
+                    </a>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:18px 0 0;font-size:11px;color:#71717a;line-height:1.5;word-break:break-all;">
+                Button not working? Open this link directly:<br />
+                <a href="${verifyUrl}" style="color:#a1a1aa;text-decoration:underline;">${escapeHtml(verifyUrl)}</a>
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:14px 24px;background:#121318;border-top:1px solid #242730;font-size:11px;color:#71717a;line-height:1.5;">
+              Didn&apos;t request this? Ignore this email or <a href="${unsubUrl}" style="color:#a1a1aa;text-decoration:underline;">cancel the request</a>.
+            </td>
+          </tr>
+        </table>
       </div>
     `,
   });
@@ -146,6 +221,9 @@ export async function sendSaleAlertEmail(params: {
   to: string;
   tankName: string;
   tankTier: number;
+  tankNation?: string | null;
+  tankType?: string | null;
+  tankBigIcon?: string | null;
   channel: string;
   priceLabel: string | null;
   startsAt: Date;
@@ -157,15 +235,37 @@ export async function sendSaleAlertEmail(params: {
   const unsubUrl = `${baseUrl}/api/unsubscribe?token=${encodeURIComponent(params.unsubscribeToken)}`;
   const tierLabel = TIER_ROMAN[params.tankTier] ?? String(params.tankTier);
   const channelLabel = formatChannel(params.channel);
+  const isLootBoxes = params.channel === "loot_boxes";
+  const logoUrl = `${baseUrl}/favicon-96x96.png`;
+  const tankIconUrl = sanitizeHttpUrl(params.tankBigIcon);
+  const metaParts = [
+    `Tier ${tierLabel}`,
+    params.tankNation ? formatNation(params.tankNation) : null,
+    params.tankType ? formatTankType(params.tankType) : null,
+  ].filter(Boolean);
+  const metaLine = metaParts.join(" &middot; ");
+
   const startStr = params.startsAt.toUTCString();
   const endStr = params.endsAt
     ? params.endsAt.toUTCString()
     : "Check official offer";
   const offerLink = sanitizeHttpUrl(params.sourceUrl) || baseUrl;
 
+  const subject = isLootBoxes
+    ? `In Loot Boxes now: Tier ${tierLabel} ${params.tankName} (WoT EU) — WoTAlerts`
+    : `On sale now: Tier ${tierLabel} ${params.tankName} (WoT EU) — WoTAlerts`;
+
+  const badgeStyle = isLootBoxes
+    ? "background:#2b1630;color:#e879f9;border:1px solid #6b21a8;"
+    : "background:#132c24;color:#34d399;border:1px solid #1d5c45;";
+  const badgeText = isLootBoxes ? "&#9679; IN LOOT BOXES" : "&#9679; ON SALE NOW";
+  const headline = isLootBoxes
+    ? `${escapeHtml(params.tankName)} is in Loot Boxes`
+    : `${escapeHtml(params.tankName)} is back in the shop`;
+
   await sendEmail({
     to: params.to,
-    subject: `On sale now: Tier ${tierLabel} ${params.tankName} (WoT EU) — WoTAlerts`,
+    subject,
     headers: {
       "List-Unsubscribe": `<${unsubUrl}>`,
       "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
@@ -188,32 +288,102 @@ export async function sendSaleAlertEmail(params: {
       .filter(Boolean)
       .join("\n"),
     html: `
-      <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#171717;background:#ffffff;line-height:1.6;">
-        <p style="margin:0 0 12px;font-size:13px;font-weight:600;color:#525252;letter-spacing:0.02em;">WoTAlerts &middot; World of Tanks EU</p>
-        <h1 style="margin:0 0 12px;font-size:20px;font-weight:700;color:#0a0a0a;">Tier ${escapeHtml(tierLabel)} ${escapeHtml(params.tankName)} is on sale</h1>
-        <table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;border-top:1px solid #e5e5e5;">
-          <tr style="border-bottom:1px solid #f0f0f0;"><td style="padding:8px 0;color:#525252;">Channel</td><td style="padding:8px 0;font-weight:600;color:#171717;">${escapeHtml(channelLabel)}</td></tr>
-          ${
-            params.priceLabel
-              ? `<tr style="border-bottom:1px solid #f0f0f0;"><td style="padding:8px 0;color:#525252;">Price</td><td style="padding:8px 0;font-weight:700;color:#171717;">${escapeHtml(params.priceLabel)}</td></tr>`
-              : ""
-          }
-          <tr style="border-bottom:1px solid #f0f0f0;"><td style="padding:8px 0;color:#525252;">Starts (UTC)</td><td style="padding:8px 0;color:#171717;">${escapeHtml(startStr)}</td></tr>
-          <tr style="border-bottom:1px solid #f0f0f0;"><td style="padding:8px 0;color:#525252;">Ends (UTC)</td><td style="padding:8px 0;color:#171717;">${escapeHtml(endStr)}</td></tr>
+      <div style="margin:0;padding:24px 12px;background:#0d0e11;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+        <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="max-width:540px;margin:0 auto;background:#16181d;border:1px solid #272a33;border-radius:14px;overflow:hidden;">
+          <tr>
+            <td style="padding:20px 24px 16px;border-bottom:1px solid #242730;">
+              <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
+                <tr>
+                  <td valign="middle">
+                    <table cellpadding="0" cellspacing="0" role="presentation">
+                      <tr>
+                        <td style="padding-right:10px;">
+                          <img src="${logoUrl}" alt="WoTAlerts" width="32" height="32" style="display:block;width:32px;height:32px;border-radius:8px;" />
+                        </td>
+                        <td>
+                          <div style="font-size:16px;font-weight:700;color:#f4f4f5;line-height:1.15;">WoTAlerts</div>
+                          <div style="font-size:11px;color:#8b8f9c;margin-top:2px;">World of Tanks EU</div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td align="right" valign="middle">
+                    <span style="display:inline-block;${badgeStyle}font-size:10px;font-weight:700;letter-spacing:0.06em;padding:3px 9px;border-radius:999px;">${badgeText}</span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:24px;">
+              <h1 style="margin:0 0 8px;font-size:21px;font-weight:700;color:#ffffff;letter-spacing:-0.01em;line-height:1.3;">
+                ${headline}
+              </h1>
+              <p style="margin:0 0 18px;font-size:14px;color:#a1a1aa;line-height:1.6;">
+                Your watched vehicle was just spotted on World of Tanks EU.
+              </p>
+              <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="background:#1e2028;border:1px solid #2e323d;border-radius:10px;margin:0 0 18px;">
+                <tr>
+                  <td style="padding:14px 16px;">
+                    <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
+                      <tr>
+                        ${
+                          tankIconUrl
+                            ? `<td width="104" valign="middle" style="padding-right:14px;">
+                                 <div style="background:#13151a;border:1px solid #2a2e38;border-radius:8px;padding:6px;text-align:center;">
+                                   <img src="${tankIconUrl}" alt="${escapeHtml(params.tankName)}" width="90" height="56" style="display:block;width:90px;height:56px;object-fit:contain;margin:0 auto;" />
+                                 </div>
+                               </td>`
+                            : ""
+                        }
+                        <td valign="middle">
+                          <div style="font-size:16px;font-weight:700;color:#ffffff;line-height:1.3;">${escapeHtml(params.tankName)}</div>
+                          <div style="font-size:12px;color:#9ca3af;margin-top:2px;">${metaLine}</div>
+                          ${
+                            params.priceLabel
+                              ? `<div style="font-size:14px;font-weight:700;color:#34d399;margin-top:6px;">${escapeHtml(params.priceLabel)} <span style="font-size:11px;font-weight:500;color:#9ca3af;">&middot; ${escapeHtml(channelLabel)}</span></div>`
+                              : `<div style="font-size:12px;font-weight:600;color:#34d399;margin-top:6px;">${escapeHtml(channelLabel)}</div>`
+                          }
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+              <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="margin:0 0 22px;border-top:1px solid #242730;font-size:13px;">
+                <tr>
+                  <td style="padding:8px 0;border-bottom:1px solid #20232b;color:#8b8f9c;">Channel</td>
+                  <td align="right" style="padding:8px 0;border-bottom:1px solid #20232b;font-weight:600;color:#f4f4f5;">${escapeHtml(channelLabel)}</td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 0;border-bottom:1px solid #20232b;color:#8b8f9c;">Starts (UTC)</td>
+                  <td align="right" style="padding:8px 0;border-bottom:1px solid #20232b;color:#d4d4d8;">${escapeHtml(startStr)}</td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 0;border-bottom:1px solid #20232b;color:#8b8f9c;">Ends (UTC)</td>
+                  <td align="right" style="padding:8px 0;border-bottom:1px solid #20232b;color:#d4d4d8;">${escapeHtml(endStr)}</td>
+                </tr>
+              </table>
+              <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
+                <tr>
+                  <td>
+                    <a href="${offerLink}" style="display:inline-block;padding:12px 24px;background:#10b981;color:#052e16;text-decoration:none;font-size:14px;font-weight:700;border-radius:8px;">
+                      View Official Offer &rarr;
+                    </a>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:18px 0 0;font-size:11px;color:#71717a;line-height:1.5;word-break:break-all;">
+                Official link: <a href="${offerLink}" style="color:#a1a1aa;text-decoration:underline;">${escapeHtml(offerLink)}</a>
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:14px 24px;background:#121318;border-top:1px solid #242730;font-size:11px;color:#71717a;line-height:1.5;">
+              WoTAlerts (${escapeHtml(baseUrl.replace(/^https?:\/\//, ""))}) &middot; Subscribed for ${escapeHtml(params.tankName)} &middot; <a href="${unsubUrl}" style="color:#a1a1aa;text-decoration:underline;">One-click unsubscribe</a>
+            </td>
+          </tr>
         </table>
-        <p style="margin:20px 0;">
-          <a href="${offerLink}" style="display:inline-block;padding:10px 18px;background:#171717;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;border-radius:6px;">
-            View official offer
-          </a>
-        </p>
-        <p style="margin:0 0 16px;font-size:13px;color:#525252;word-break:break-all;">
-          Offer link: <a href="${offerLink}" style="color:#171717;">${escapeHtml(offerLink)}</a>
-        </p>
-        <hr style="border:none;border-top:1px solid #e5e5e5;margin:24px 0 16px;" />
-        <p style="margin:0;font-size:12px;color:#737373;">
-          You subscribed to WoTAlerts for ${escapeHtml(params.tankName)}.
-          <a href="${unsubUrl}" style="color:#525252;">Unsubscribe with one click</a>.
-        </p>
       </div>
     `,
   });
