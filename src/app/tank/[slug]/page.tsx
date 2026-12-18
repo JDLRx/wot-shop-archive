@@ -163,13 +163,11 @@ export async function generateMetadata({
       title,
       description,
       url: canonicalPath,
-      images: tank.bigIcon ? [{ url: tank.bigIcon, alt: tank.name }] : undefined,
     },
     twitter: {
-      card: "summary",
+      card: "summary_large_image",
       title,
       description,
-      images: tank.bigIcon ? [tank.bigIcon] : undefined,
     },
   };
 }

@@ -31,17 +31,17 @@ export const metadata: Metadata = {
   },
   openGraph: {
     type: "website",
-    siteName: "WoTAlerts",
-    title: "WoTAlerts | World of Tanks EU Tank Sales & Alerts",
+    siteName: "World of Tanks Alerts",
+    title: "World of Tanks Alerts | Tank Sales & Restock Notifications",
     description:
-      "World of Tanks EU premium tank sale history, prices, and email notifications when a tank returns.",
+      "Back in the shop? You'll know first. Register your email for any World of Tanks vehicle and get alerted as soon as it goes on sale.",
     url: "/",
   },
   twitter: {
     card: "summary_large_image",
-    title: "WoTAlerts | World of Tanks EU Tank Sales & Alerts",
+    title: "World of Tanks Alerts | Tank Sales & Restock Notifications",
     description:
-      "World of Tanks EU premium tank sale history and email alerts when a tank returns.",
+      "Back in the shop? You'll know first. Register your email for any World of Tanks vehicle and get alerted as soon as it goes on sale.",
   },
   verification: process.env.GOOGLE_SITE_VERIFICATION
     ? { google: process.env.GOOGLE_SITE_VERIFICATION }
