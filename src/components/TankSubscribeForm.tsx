@@ -36,6 +36,25 @@ function readSubscribedFromBrowser(): number[] {
   return parseSubscribedCookie(decodeURIComponent(part.slice(prefix.length)));
 }
 
+const LAST_EMAIL_STORAGE_KEY = "wotalerts_last_email";
+
+function readStoredEmail(): string {
+  try {
+    return window.localStorage.getItem(LAST_EMAIL_STORAGE_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function saveStoredEmail(value: string) {
+  try {
+    if (value) window.localStorage.setItem(LAST_EMAIL_STORAGE_KEY, value);
+    else window.localStorage.removeItem(LAST_EMAIL_STORAGE_KEY);
+  } catch {
+    // Ignore storage access errors in private/restricted browsers
+  }
+}
+
 export function TankSubscribeForm({
   tankId,
   tankName,
@@ -51,6 +70,10 @@ export function TankSubscribeForm({
     const ids = readSubscribedFromBrowser();
     if (ids.includes(tankId)) {
       setIsSubscribed(true);
+    }
+    const saved = readStoredEmail();
+    if (saved) {
+      setEmail(saved);
     }
   }, [tankId]);
 
@@ -72,8 +95,9 @@ export function TankSubscribeForm({
       if (!res.ok) {
         setErrorMsg(data.error || "Could not create alert subscription.");
       } else {
+        saveStoredEmail(trimmedEmail);
         setSubmittedEmail(trimmedEmail);
-        setEmail("");
+        setEmail(trimmedEmail);
       }
     } catch {
       setErrorMsg("Network error. Please try again.");

@@ -47,6 +47,37 @@ export async function generateStaticParams(): Promise<{ slug: string }[]> {
   return slugs.map((slug) => ({ slug }));
 }
 
+function computeRestockCycle(
+  saleList: { startsAt: string }[]
+): { avgDays: number; distinctSales: number; sinceYear: number } | null {
+  if (saleList.length < 2) return null;
+
+  // Sort ascending and collapse duplicate announcements within 7 days of the same offer
+  const sortedMs = saleList
+    .map((s) => Date.parse(s.startsAt))
+    .filter((ms) => !Number.isNaN(ms))
+    .sort((a, b) => a - b);
+
+  const distinct: number[] = [];
+  const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+  for (const ms of sortedMs) {
+    if (distinct.length === 0 || ms - distinct[distinct.length - 1] > sevenDaysMs) {
+      distinct.push(ms);
+    }
+  }
+
+  if (distinct.length < 2) return null;
+
+  const spanMs = distinct[distinct.length - 1] - distinct[0];
+  const avgDays = Math.max(
+    1,
+    Math.round(spanMs / (distinct.length - 1) / (24 * 60 * 60 * 1000))
+  );
+  const sinceYear = new Date(distinct[0]).getUTCFullYear();
+
+  return { avgDays, distinctSales: distinct.length, sinceYear };
+}
+
 function formatDateLong(dateInput: Date | string): string {
   const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
   return d.toLocaleDateString("en-GB", {
@@ -204,11 +235,12 @@ export default async function TankDetailPage({
 
   const siteBaseUrl = getSiteBaseUrl();
   const pageUrl = `${siteBaseUrl}/tank/${data.slug}`;
+  const restockCycle = computeRestockCycle(sales);
 
   const faqWhenAnswer = latestSale
     ? isOnSaleNow
-      ? `${tank.name} is currently on sale in World of Tanks EU (${formatChannel(latestSale.channel)}), starting ${formatDateLong(latestSale.startsAt)}${latestSale.endsAt ? ` through ${formatDateLong(latestSale.endsAt)}` : ""}.`
-      : `${tank.name} was last recorded on sale in World of Tanks EU on ${formatDateLong(latestSale.startsAt)} (${formatRelativeDays(latestSale.startsAt)}) via ${formatChannel(latestSale.channel)}.`
+      ? `${tank.name} is currently on sale in World of Tanks EU (${formatChannel(latestSale.channel)}), starting ${formatDateLong(latestSale.startsAt)}${latestSale.endsAt ? ` through ${formatDateLong(latestSale.endsAt)}` : ""}.${restockCycle ? ` Historically it returns roughly every ${restockCycle.avgDays} days (${restockCycle.distinctSales} sales since ${restockCycle.sinceYear}).` : ""}`
+      : `${tank.name} was last recorded on sale in World of Tanks EU on ${formatDateLong(latestSale.startsAt)} (${formatRelativeDays(latestSale.startsAt)}) via ${formatChannel(latestSale.channel)}.${restockCycle ? ` Based on ${restockCycle.distinctSales} recorded offers since ${restockCycle.sinceYear}, it returns roughly every ${restockCycle.avgDays} days.` : ""}`
     : `No World of Tanks EU sale has been recorded for ${tank.name} in our archive yet. Subscribe above to be emailed when it appears.`;
 
   const faqPriceAnswer = latestSale
@@ -442,8 +474,9 @@ export default async function TankDetailPage({
               {tank.watchersCount}
             </CardTitle>
             <p className="text-xs text-muted-foreground">
-              {sales.length} recorded sale{sales.length === 1 ? "" : "s"} in
-              archive
+              {restockCycle
+                ? `Usually returns every ~${restockCycle.avgDays} days (${restockCycle.distinctSales} sales since ${restockCycle.sinceYear})`
+                : `${sales.length} recorded sale${sales.length === 1 ? "" : "s"} in archive`}
             </p>
           </CardHeader>
         </Card>

@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   ArrowDown,
@@ -17,6 +18,11 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Copy,
   ExternalLink,
   History,
   Loader2,
@@ -26,6 +32,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  TankMobileCard,
   TankRow,
   type IndexedTank,
   type TankPriceDisplay,
@@ -33,6 +40,7 @@ import {
 import {
   NationFlag,
   TankClassIcon,
+  WotIconSprite,
   WOT_CLASS_ORDER,
   WOT_NATION_ORDER,
 } from "@/components/WotIcons";
@@ -90,6 +98,8 @@ interface TankCatalogProps {
 interface TankHistoryEntry {
   id: number;
   channel: string;
+  priceAmount: string | null;
+  currency: string | null;
   priceLabel: string | null;
   startsAt: string;
   endsAt: string | null;
@@ -101,6 +111,78 @@ interface TankHistoryEntry {
 
 type SortField = "lastSold" | "price" | "watchers" | "tier" | "name";
 type SortDir = "asc" | "desc";
+
+const PAGE_SIZE = 50;
+const LAST_EMAIL_STORAGE_KEY = "wotalerts_last_email";
+const VALID_SORT_FIELDS = new Set<SortField>([
+  "lastSold",
+  "price",
+  "watchers",
+  "tier",
+  "name",
+]);
+const VALID_NATIONS = new Set<string>(WOT_NATION_ORDER);
+const VALID_CLASSES = new Set<string>(WOT_CLASS_ORDER);
+
+function readStoredEmail(): string {
+  try {
+    return window.localStorage.getItem(LAST_EMAIL_STORAGE_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function saveStoredEmail(value: string) {
+  try {
+    if (value) window.localStorage.setItem(LAST_EMAIL_STORAGE_KEY, value);
+    else window.localStorage.removeItem(LAST_EMAIL_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors in private/restricted browsers
+  }
+}
+
+function formatHistoryPrice(row: TankHistoryEntry): string | null {
+  if (row.priceAmount && row.currency) {
+    const num = Number(row.priceAmount);
+    if (!Number.isNaN(num) && num > 0) {
+      if (row.currency === "EUR") return `€${num.toFixed(2)}`;
+      if (row.currency === "GOLD") {
+        return `${Math.round(num).toLocaleString("en-US")} Gold`;
+      }
+      if (row.currency === "BONDS") {
+        return `${Math.round(num).toLocaleString("en-US")} Bonds`;
+      }
+    }
+  }
+  if (row.priceLabel) {
+    const trimmed = row.priceLabel.trim();
+    if (
+      trimmed.length <= 26 &&
+      /\d/.test(trimmed) &&
+      /(€|\bEUR\b|\bGold\b|\bBonds\b)/i.test(trimmed)
+    ) {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
+function buildPaginationRange(
+  current: number,
+  total: number
+): (number | "ellipsis")[] {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  const pages: (number | "ellipsis")[] = [1];
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  if (start > 2) pages.push("ellipsis");
+  for (let p = start; p <= end; p++) pages.push(p);
+  if (end < total - 1) pages.push("ellipsis");
+  pages.push(total);
+  return pages;
+}
 
 const DATE_LONG_FMT = new Intl.DateTimeFormat("en-GB", {
   day: "2-digit",
@@ -234,6 +316,15 @@ export function TankCatalog({
   const [onlySubscribed, setOnlySubscribed] = useState(false);
   const [sortField, setSortField] = useState<SortField>("lastSold");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
+  const urlHydratedRef = useRef(false);
+  const catalogTopRef = useRef<HTMLDivElement | null>(null);
+
+  const onSaleCount = useMemo(
+    () => initialTanks.filter((t) => t.isOnSaleNow).length,
+    [initialTanks]
+  );
 
   const availableTiers = useMemo(() => {
     const tierSet = new Set<number>([2, 3, 4, 5, 6, 7, 8, 9, 10]);
@@ -250,6 +341,7 @@ export function TankCatalog({
       else next.add(tier);
       return next;
     });
+    setCurrentPage(1);
   }
 
   function toggleNation(nation: string) {
@@ -259,6 +351,7 @@ export function TankCatalog({
       else next.add(nation);
       return next;
     });
+    setCurrentPage(1);
   }
 
   function toggleType(type: string) {
@@ -268,6 +361,7 @@ export function TankCatalog({
       else next.add(type);
       return next;
     });
+    setCurrentPage(1);
   }
 
   const hasActiveFilters =
@@ -287,9 +381,11 @@ export function TankCatalog({
     setOnlyOnSale(false);
     setOnlyWithHistory(false);
     setOnlySubscribed(false);
+    setCurrentPage(1);
   }
 
-  // Client-hydrated notice (from /api/confirm or /api/unsubscribe redirect) & subscribed cookie
+  // Client-hydrated notice (from /api/confirm or /api/unsubscribe redirect), subscribed cookie,
+  // remembered email, and shareable URL query filters
   const [notice, setNotice] = useState<string | null>(null);
   const [noticeTank, setNoticeTank] = useState<string | null>(null);
   const [subscribedIds, setSubscribedIds] = useState<Set<number>>(
@@ -302,12 +398,118 @@ export function TankCatalog({
     if (ids.length > 0) {
       setSubscribedIds(new Set(ids));
     }
+
+    const savedEmail = readStoredEmail();
+    if (savedEmail) {
+      setEmail(savedEmail);
+    }
+
     const params = new URLSearchParams(window.location.search);
     const n = params.get("notice");
     const t = params.get("tank");
     if (n) setNotice(n);
     if (t) setNoticeTank(t);
+
+    const qParam = params.get("q");
+    if (qParam) setSearch(qParam);
+
+    const tierParam = params.get("tier");
+    if (tierParam) {
+      const parsedTiers = tierParam
+        .split(",")
+        .map((v) => Number(v.trim()))
+        .filter((v) => Number.isInteger(v) && v >= 1 && v <= 15);
+      if (parsedTiers.length > 0) setSelectedTiers(new Set(parsedTiers));
+    }
+
+    const nationParam = params.get("nation");
+    if (nationParam) {
+      const parsedNations = nationParam
+        .split(",")
+        .map((v) => v.trim().toLowerCase())
+        .filter((v) => VALID_NATIONS.has(v));
+      if (parsedNations.length > 0) setSelectedNations(new Set(parsedNations));
+    }
+
+    const classParam = params.get("class");
+    if (classParam) {
+      const parsedClasses = classParam
+        .split(",")
+        .map((v) => v.trim())
+        .filter((v) => VALID_CLASSES.has(v));
+      if (parsedClasses.length > 0) setSelectedTypes(new Set(parsedClasses));
+    }
+
+    if (params.get("sale") === "1") setOnlyOnSale(true);
+    if (params.get("history") === "1") setOnlyWithHistory(true);
+    if (params.get("alerts") === "1" && ids.length > 0) setOnlySubscribed(true);
+
+    const sortParam = params.get("sort");
+    if (sortParam && sortParam.includes(":")) {
+      const [f, d] = sortParam.split(":");
+      if (
+        VALID_SORT_FIELDS.has(f as SortField) &&
+        (d === "asc" || d === "desc")
+      ) {
+        setSortField(f as SortField);
+        setSortDir(d);
+      }
+    }
+
+    const pageParam = Number(params.get("page"));
+    if (Number.isInteger(pageParam) && pageParam > 1) {
+      setCurrentPage(pageParam);
+    }
+
+    urlHydratedRef.current = true;
   }, []);
+
+  // Keep active filters & page shareable in the browser URL without triggering navigation
+  useEffect(() => {
+    if (!urlHydratedRef.current) return;
+    const params = new URLSearchParams();
+    if (notice) params.set("notice", notice);
+    if (noticeTank) params.set("tank", noticeTank);
+    if (deferredSearch.trim()) params.set("q", deferredSearch.trim());
+    if (selectedTiers.size > 0) {
+      params.set(
+        "tier",
+        Array.from(selectedTiers)
+          .sort((a, b) => a - b)
+          .join(",")
+      );
+    }
+    if (selectedNations.size > 0) {
+      params.set("nation", Array.from(selectedNations).join(","));
+    }
+    if (selectedTypes.size > 0) {
+      params.set("class", Array.from(selectedTypes).join(","));
+    }
+    if (onlyOnSale) params.set("sale", "1");
+    if (onlyWithHistory) params.set("history", "1");
+    if (onlySubscribed) params.set("alerts", "1");
+    if (!(sortField === "lastSold" && sortDir === "desc")) {
+      params.set("sort", `${sortField}:${sortDir}`);
+    }
+    if (currentPage > 1) params.set("page", String(currentPage));
+
+    const qs = params.toString();
+    const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+    window.history.replaceState(null, "", nextUrl);
+  }, [
+    notice,
+    noticeTank,
+    deferredSearch,
+    selectedTiers,
+    selectedNations,
+    selectedTypes,
+    onlyOnSale,
+    onlyWithHistory,
+    onlySubscribed,
+    sortField,
+    sortDir,
+    currentPage,
+  ]);
 
   // Precompute normalized search strings, numeric timestamps, prices, and formatted labels once
   const indexedTanks = useMemo<IndexedTank[]>(() => {
@@ -361,6 +563,7 @@ export function TankCatalog({
       setSortField(field);
       setSortDir(defaultDir);
     }
+    setCurrentPage(1);
   }
 
   function renderSortIcon(field: SortField) {
@@ -465,6 +668,37 @@ export function TankCatalog({
     sortDir,
   ]);
 
+  const totalPages = Math.max(1, Math.ceil(filteredTanks.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedTanks = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredTanks.slice(start, start + PAGE_SIZE);
+  }, [filteredTanks, safePage]);
+
+  const paginationItems = useMemo(
+    () => buildPaginationRange(safePage, totalPages),
+    [safePage, totalPages]
+  );
+
+  function goToPage(page: number) {
+    const clamped = Math.max(1, Math.min(page, totalPages));
+    setCurrentPage(clamped);
+    catalogTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  async function handleCopyTankLink(slug: string) {
+    try {
+      const url = `${window.location.origin}/tank/${slug}`;
+      await navigator.clipboard.writeText(url);
+      setCopiedSlug(slug);
+      setTimeout(() => {
+        setCopiedSlug((prev) => (prev === slug ? null : prev));
+      }, 2000);
+    } catch {
+      // Clipboard API unavailable
+    }
+  }
+
   const handleOpenHistory = useCallback(async (tank: TankWithSaleSummary) => {
     setHistoryTank(tank);
     const cached = historyCacheRef.current.get(tank.tankId);
@@ -515,6 +749,7 @@ export function TankCatalog({
           text: data.error || "Could not create alert subscription.",
         });
       } else {
+        saveStoredEmail(trimmedEmail);
         setSubmittedEmail(trimmedEmail);
         setSubFeedback({
           type: "success",
@@ -523,7 +758,7 @@ export function TankCatalog({
         if (data.status === "verification_sent") {
           setPendingIds((prev) => new Set([...prev, subscribeTank.tankId]));
         }
-        setEmail("");
+        setEmail(trimmedEmail);
       }
     } catch {
       setSubFeedback({
@@ -537,6 +772,9 @@ export function TankCatalog({
 
   return (
     <div className="space-y-6">
+      {/* Shared hidden SVG sprite so 50 rows reuse flag & class symbols */}
+      <WotIconSprite />
+
       {/* Redirect notices from confirm / unsubscribe */}
       {notice === "confirmed" && (
         <Alert>
@@ -658,14 +896,20 @@ npm run check:offers`}
               <Input
                 type="text"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setCurrentPage(1);
+                }}
                 placeholder="Search vehicles..."
                 className="h-8 pl-8 pr-7 text-xs"
               />
               {search && (
                 <button
                   type="button"
-                  onClick={() => setSearch("")}
+                  onClick={() => {
+                    setSearch("");
+                    setCurrentPage(1);
+                  }}
                   aria-label="Clear search"
                   className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
                 >
@@ -699,7 +943,7 @@ npm run check:offers`}
                         : "hover:bg-accent/70"
                     } ${dimmed ? "opacity-35 hover:opacity-80" : "opacity-100"}`}
                   >
-                    <NationFlag nation={nation} />
+                    <NationFlag nation={nation} useSprite />
                   </button>
                 );
               })}
@@ -729,7 +973,11 @@ npm run check:offers`}
                         : "text-muted-foreground hover:bg-accent hover:text-foreground"
                     }`}
                   >
-                    <TankClassIcon type={type} className="h-3.5 w-3.5" />
+                    <TankClassIcon
+                      type={type}
+                      useSprite
+                      className="h-3.5 w-3.5"
+                    />
                   </button>
                 );
               })}
@@ -771,7 +1019,10 @@ npm run check:offers`}
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setOnlyOnSale((v) => !v)}
+                onClick={() => {
+                  setOnlyOnSale((v) => !v);
+                  setCurrentPage(1);
+                }}
                 aria-pressed={onlyOnSale}
                 className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition cursor-pointer ${
                   onlyOnSale
@@ -787,11 +1038,19 @@ npm run check:offers`}
                   }`}
                 />
                 On Sale Now
+                {onSaleCount > 0 && (
+                  <span className="tabular-nums opacity-80">
+                    ({onSaleCount})
+                  </span>
+                )}
               </button>
 
               <button
                 type="button"
-                onClick={() => setOnlyWithHistory((v) => !v)}
+                onClick={() => {
+                  setOnlyWithHistory((v) => !v);
+                  setCurrentPage(1);
+                }}
                 aria-pressed={onlyWithHistory}
                 className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition cursor-pointer ${
                   onlyWithHistory
@@ -806,7 +1065,10 @@ npm run check:offers`}
               {subscribedIds.size > 0 && (
                 <button
                   type="button"
-                  onClick={() => setOnlySubscribed((v) => !v)}
+                  onClick={() => {
+                    setOnlySubscribed((v) => !v);
+                    setCurrentPage(1);
+                  }}
                   aria-pressed={onlySubscribed}
                   className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition cursor-pointer ${
                     onlySubscribed
@@ -826,9 +1088,7 @@ npm run check:offers`}
                 <strong className="text-foreground">
                   {filteredTanks.length}
                 </strong>
-                {hasActiveFilters && (
-                  <span> / {initialTanks.length}</span>
-                )}
+                {hasActiveFilters && <span> / {initialTanks.length}</span>}
               </span>
 
               <Button
@@ -849,6 +1109,7 @@ npm run check:offers`}
                   const [f, d] = v.split(":") as [SortField, SortDir];
                   setSortField(f);
                   setSortDir(d);
+                  setCurrentPage(1);
                 }}
               >
                 <SelectTrigger className="h-7 w-[200px] text-xs">
@@ -884,135 +1145,258 @@ npm run check:offers`}
         </CardContent>
       </Card>
 
-      {/* Catalog table */}
-      <Card className="py-0 overflow-hidden">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="min-w-[210px]">
-                <button
-                  type="button"
-                  onClick={() => toggleSort("name", "asc")}
-                  className="inline-flex items-center gap-1.5 hover:text-foreground text-muted-foreground transition cursor-pointer"
-                >
-                  <span
-                    className={
-                      sortField === "name"
-                        ? "text-foreground font-semibold"
-                        : ""
-                    }
-                  >
-                    Tank
-                  </span>
-                  {renderSortIcon("name")}
-                </button>
-              </TableHead>
-              <TableHead>
-                <button
-                  type="button"
-                  onClick={() => toggleSort("tier", "desc")}
-                  className="inline-flex items-center gap-1.5 hover:text-foreground text-muted-foreground transition cursor-pointer"
-                >
-                  <span
-                    className={
-                      sortField === "tier"
-                        ? "text-foreground font-semibold"
-                        : ""
-                    }
-                  >
-                    Tier &amp; Nation
-                  </span>
-                  {renderSortIcon("tier")}
-                </button>
-              </TableHead>
-              <TableHead>
-                <button
-                  type="button"
-                  onClick={() => toggleSort("lastSold", "desc")}
-                  className="inline-flex items-center gap-1.5 hover:text-foreground text-muted-foreground transition cursor-pointer"
-                >
-                  <span
-                    className={
-                      sortField === "lastSold"
-                        ? "text-foreground font-semibold"
-                        : ""
-                    }
-                  >
-                    Last Sold
-                  </span>
-                  {renderSortIcon("lastSold")}
-                </button>
-              </TableHead>
-              <TableHead>
-                <button
-                  type="button"
-                  onClick={() => toggleSort("price", "desc")}
-                  className="inline-flex items-center gap-1.5 hover:text-foreground text-muted-foreground transition cursor-pointer"
-                >
-                  <span
-                    className={
-                      sortField === "price"
-                        ? "text-foreground font-semibold"
-                        : ""
-                    }
-                  >
-                    Price &amp; Channel
-                  </span>
-                  {renderSortIcon("price")}
-                </button>
-              </TableHead>
-              <TableHead>
-                <button
-                  type="button"
-                  onClick={() => toggleSort("watchers", "desc")}
-                  className="inline-flex items-center gap-1.5 hover:text-foreground text-muted-foreground transition cursor-pointer"
-                >
-                  <span
-                    className={
-                      sortField === "watchers"
-                        ? "text-foreground font-semibold"
-                        : ""
-                    }
-                  >
-                    Alerts
-                  </span>
-                  {renderSortIcon("watchers")}
-                </button>
-              </TableHead>
-              <TableHead className="text-right">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {filteredTanks.length === 0 ? (
-              <TableRow>
-                <TableCell
-                  colSpan={6}
-                  className="py-12 text-center text-muted-foreground"
-                >
-                  No tanks match your current filters.
-                </TableCell>
-              </TableRow>
-            ) : (
-              filteredTanks.map((item) => {
-                const isSubscribed = subscribedIds.has(item.tank.tankId);
-                const isPending =
-                  !isSubscribed && pendingIds.has(item.tank.tankId);
+      {/* Anchor for smooth scroll when switching pages */}
+      <div ref={catalogTopRef} className="space-y-4 scroll-mt-20">
+        {/* Mobile card list (< md) — zero horizontal scrolling on phones */}
+        <div className="space-y-2.5 md:hidden">
+          {paginatedTanks.length === 0 ? (
+            <Card className="py-10">
+              <CardContent className="text-center text-sm text-muted-foreground">
+                No tanks match your current filters.
+              </CardContent>
+            </Card>
+          ) : (
+            paginatedTanks.map((item) => {
+              const isSubscribed = subscribedIds.has(item.tank.tankId);
+              const isPending =
+                !isSubscribed && pendingIds.has(item.tank.tankId);
 
-                return (
-                  <TankRow
-                    key={item.tank.tankId}
-                    item={item}
-                    isSubscribed={isSubscribed}
-                    isPending={isPending}
-                    onOpenHistory={handleOpenHistory}
-                    onOpenSubscribe={handleOpenSubscribe}
-                  />
-                );
-              })
-            )}
-          </TableBody>
-        </Table>
-      </Card>
+              return (
+                <TankMobileCard
+                  key={item.tank.tankId}
+                  item={item}
+                  isSubscribed={isSubscribed}
+                  isPending={isPending}
+                  onOpenHistory={handleOpenHistory}
+                  onOpenSubscribe={handleOpenSubscribe}
+                />
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop catalog table (md+) */}
+        <Card className="hidden md:flex py-0 overflow-hidden">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="min-w-[210px]">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort("name", "asc")}
+                    className="inline-flex items-center gap-1.5 hover:text-foreground text-muted-foreground transition cursor-pointer"
+                  >
+                    <span
+                      className={
+                        sortField === "name"
+                          ? "text-foreground font-semibold"
+                          : ""
+                      }
+                    >
+                      Tank
+                    </span>
+                    {renderSortIcon("name")}
+                  </button>
+                </TableHead>
+                <TableHead>
+                  <button
+                    type="button"
+                    onClick={() => toggleSort("tier", "desc")}
+                    className="inline-flex items-center gap-1.5 hover:text-foreground text-muted-foreground transition cursor-pointer"
+                  >
+                    <span
+                      className={
+                        sortField === "tier"
+                          ? "text-foreground font-semibold"
+                          : ""
+                      }
+                    >
+                      Tier &amp; Nation
+                    </span>
+                    {renderSortIcon("tier")}
+                  </button>
+                </TableHead>
+                <TableHead>
+                  <button
+                    type="button"
+                    onClick={() => toggleSort("lastSold", "desc")}
+                    className="inline-flex items-center gap-1.5 hover:text-foreground text-muted-foreground transition cursor-pointer"
+                  >
+                    <span
+                      className={
+                        sortField === "lastSold"
+                          ? "text-foreground font-semibold"
+                          : ""
+                      }
+                    >
+                      Last Sold
+                    </span>
+                    {renderSortIcon("lastSold")}
+                  </button>
+                </TableHead>
+                <TableHead>
+                  <button
+                    type="button"
+                    onClick={() => toggleSort("price", "desc")}
+                    className="inline-flex items-center gap-1.5 hover:text-foreground text-muted-foreground transition cursor-pointer"
+                  >
+                    <span
+                      className={
+                        sortField === "price"
+                          ? "text-foreground font-semibold"
+                          : ""
+                      }
+                    >
+                      Price &amp; Channel
+                    </span>
+                    {renderSortIcon("price")}
+                  </button>
+                </TableHead>
+                <TableHead>
+                  <button
+                    type="button"
+                    onClick={() => toggleSort("watchers", "desc")}
+                    className="inline-flex items-center gap-1.5 hover:text-foreground text-muted-foreground transition cursor-pointer"
+                  >
+                    <span
+                      className={
+                        sortField === "watchers"
+                          ? "text-foreground font-semibold"
+                          : ""
+                      }
+                    >
+                      Alerts
+                    </span>
+                    {renderSortIcon("watchers")}
+                  </button>
+                </TableHead>
+                <TableHead className="text-right">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {paginatedTanks.length === 0 ? (
+                <TableRow>
+                  <TableCell
+                    colSpan={6}
+                    className="py-12 text-center text-muted-foreground"
+                  >
+                    No tanks match your current filters.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                paginatedTanks.map((item) => {
+                  const isSubscribed = subscribedIds.has(item.tank.tankId);
+                  const isPending =
+                    !isSubscribed && pendingIds.has(item.tank.tankId);
+
+                  return (
+                    <TankRow
+                      key={item.tank.tankId}
+                      item={item}
+                      isSubscribed={isSubscribed}
+                      isPending={isPending}
+                      onOpenHistory={handleOpenHistory}
+                      onOpenSubscribe={handleOpenSubscribe}
+                    />
+                  );
+                })
+              )}
+            </TableBody>
+          </Table>
+        </Card>
+
+        {/* Pagination controls (cuts initial DOM & HTML payload by ~90%) */}
+        {totalPages > 1 && (
+          <nav
+            aria-label="Catalog pagination"
+            className="flex flex-wrap items-center justify-between gap-3 pt-1"
+          >
+            <span className="text-xs text-muted-foreground tabular-nums">
+              Showing{" "}
+              <strong className="text-foreground">
+                {(safePage - 1) * PAGE_SIZE + 1}–
+                {Math.min(safePage * PAGE_SIZE, filteredTanks.length)}
+              </strong>{" "}
+              of{" "}
+              <strong className="text-foreground">
+                {filteredTanks.length}
+              </strong>{" "}
+              tanks
+            </span>
+
+            <div className="inline-flex items-center gap-1 rounded-lg border bg-card p-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => goToPage(1)}
+                disabled={safePage === 1}
+                aria-label="First page"
+                className="h-7 w-7 p-0"
+              >
+                <ChevronsLeft className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => goToPage(safePage - 1)}
+                disabled={safePage === 1}
+                aria-label="Previous page"
+                className="h-7 w-7 p-0"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </Button>
+
+              {paginationItems.map((entry, idx) =>
+                entry === "ellipsis" ? (
+                  <span
+                    key={`ellipsis-${idx}`}
+                    className="px-1.5 text-xs text-muted-foreground select-none"
+                  >
+                    …
+                  </span>
+                ) : (
+                  <Button
+                    key={entry}
+                    type="button"
+                    variant={entry === safePage ? "default" : "ghost"}
+                    size="sm"
+                    onClick={() => goToPage(entry)}
+                    aria-current={entry === safePage ? "page" : undefined}
+                    className="h-7 min-w-[28px] px-2 text-xs tabular-nums"
+                  >
+                    {entry}
+                  </Button>
+                )
+              )}
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => goToPage(safePage + 1)}
+                disabled={safePage === totalPages}
+                aria-label="Next page"
+                className="h-7 w-7 p-0"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => goToPage(totalPages)}
+                disabled={safePage === totalPages}
+                aria-label="Last page"
+                className="h-7 w-7 p-0"
+              >
+                <ChevronsRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </nav>
+        )}
+      </div>
 
       {/* Subscribe Dialog */}
       <Dialog
@@ -1115,7 +1499,21 @@ npm run check:offers`}
 
               <form onSubmit={handleSubscribe} className="space-y-4">
                 <div className="space-y-2">
-                  <Label htmlFor="subscribe-email">Email address</Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="subscribe-email">Email address</Label>
+                    {email && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEmail("");
+                          saveStoredEmail("");
+                        }}
+                        className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground cursor-pointer"
+                      >
+                        Clear saved email
+                      </button>
+                    )}
+                  </div>
                   <Input
                     id="subscribe-email"
                     type="email"
@@ -1172,6 +1570,40 @@ npm run check:offers`}
                   }`
                 : null}
             </DialogDescription>
+            {historyTank && (
+              <div className="flex flex-wrap items-center gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2.5 text-xs"
+                  onClick={() => handleCopyTankLink(historyTank.slug)}
+                >
+                  {copiedSlug === historyTank.slug ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      Link Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy Share Link
+                    </>
+                  )}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2.5 text-xs"
+                  asChild
+                >
+                  <Link href={`/tank/${historyTank.slug}`}>
+                    Full Tank Page
+                    <ExternalLink className="h-3 w-3" />
+                  </Link>
+                </Button>
+              </div>
+            )}
           </DialogHeader>
 
           <div className="space-y-3 pt-1">
@@ -1185,53 +1617,56 @@ npm run check:offers`}
                 next time it appears.
               </div>
             ) : (
-              historyRows.map((row) => (
-                <div
-                  key={row.id}
-                  className="rounded-lg border bg-card p-4 space-y-1.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="secondary">
-                        {formatChannel(row.channel)}
-                      </Badge>
-                      {row.priceLabel && (
-                        <span className="text-sm font-semibold tabular-nums text-foreground">
-                          {row.priceLabel}
-                        </span>
-                      )}
+              historyRows.map((row) => {
+                const formattedPrice = formatHistoryPrice(row);
+                return (
+                  <div
+                    key={row.id}
+                    className="rounded-lg border bg-card p-4 space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Badge variant="secondary">
+                          {formatChannel(row.channel)}
+                        </Badge>
+                        {formattedPrice && (
+                          <span className="text-sm font-semibold tabular-nums text-foreground">
+                            {formattedPrice}
+                          </span>
+                        )}
+                      </div>
+                      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                        <Calendar className="h-3.5 w-3.5" />
+                        {DATE_LONG_FMT.format(new Date(row.startsAt))}
+                        {row.endsAt
+                          ? ` – ${DATE_LONG_FMT.format(new Date(row.endsAt))}`
+                          : ""}
+                      </span>
                     </div>
-                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                      <Calendar className="h-3.5 w-3.5" />
-                      {DATE_LONG_FMT.format(new Date(row.startsAt))}
-                      {row.endsAt
-                        ? ` – ${DATE_LONG_FMT.format(new Date(row.endsAt))}`
-                        : ""}
-                    </span>
+                    {row.sourceTitle && (
+                      <div className="text-sm font-medium text-foreground">
+                        {row.sourceTitle}
+                      </div>
+                    )}
+                    {row.notes && (
+                      <div className="text-xs text-muted-foreground">
+                        {row.notes}
+                      </div>
+                    )}
+                    {sanitizeHttpUrl(row.sourceUrl) && (
+                      <a
+                        href={sanitizeHttpUrl(row.sourceUrl)!}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 pt-1 text-xs font-medium text-foreground underline underline-offset-4 hover:text-muted-foreground"
+                      >
+                        Official announcement{" "}
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
                   </div>
-                  {row.sourceTitle && (
-                    <div className="text-sm font-medium text-foreground">
-                      {row.sourceTitle}
-                    </div>
-                  )}
-                  {row.notes && (
-                    <div className="text-xs text-muted-foreground">
-                      {row.notes}
-                    </div>
-                  )}
-                  {sanitizeHttpUrl(row.sourceUrl) && (
-                    <a
-                      href={sanitizeHttpUrl(row.sourceUrl)!}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 pt-1 text-xs font-medium text-foreground underline underline-offset-4 hover:text-muted-foreground"
-                    >
-                      Official announcement{" "}
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </DialogContent>

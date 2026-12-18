@@ -17,6 +17,14 @@ export default async function HomePage() {
     url: siteBaseUrl,
     description:
       "World of Tanks EU premium tank sale history, prices, and email notifications when a tank comes back to the shop.",
+    potentialAction: {
+      "@type": "SearchAction",
+      target: {
+        "@type": "EntryPoint",
+        urlTemplate: `${siteBaseUrl}/?q={search_term_string}`,
+      },
+      "query-input": "required name=search_term_string",
+    },
   };
 
   return (
