@@ -7,7 +7,7 @@ import {
 } from "@/lib/normalize";
 import { getTankBySlug } from "@/lib/queries";
 
-export const alt = "World of Tanks Alerts — Tank Sale History & Restock Alerts";
+export const alt = "WOT Alerts — Tank Sale History & Restock Alerts";
 export const size = {
   width: 1200,
   height: 630,
@@ -209,14 +209,14 @@ export default async function TankOpenGraphImage({
             <div style={{ display: "flex", flexDirection: "column" }}>
               <span
                 style={{
-                  fontSize: "34px",
+                  fontSize: "40px",
                   fontWeight: 800,
                   letterSpacing: "-0.025em",
                   lineHeight: 1.05,
                   color: "#ffffff",
                 }}
               >
-                World of Tanks Alerts
+                WOT Alerts
               </span>
               <span
                 style={{
