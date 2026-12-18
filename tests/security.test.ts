@@ -3,6 +3,7 @@ import { sanitizeHttpUrl } from "@/lib/normalize";
 import {
   canonicalizeEmailForRateLimit,
   getClientIp,
+  isAutomatedEmailLinkScanner,
   verifyAdminSecret,
 } from "@/lib/security";
 import {
@@ -108,5 +109,32 @@ describe("security helpers", () => {
     );
     expect(verifyManageToken(unsubToken, "manage")).toBeNull();
     expect(verifyAlertSessionToken(manageToken)).toBeNull();
+  });
+
+  it("identifies email link-scanner bots and prefetches while allowing normal browsers", () => {
+    const chromeReq = new Request("https://wotalerts.com/api/confirm?token=abc", {
+      headers: {
+        "user-agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      },
+    });
+    expect(isAutomatedEmailLinkScanner(chromeReq)).toBe(false);
+
+    const prefetchReq = new Request("https://wotalerts.com/api/confirm?token=abc", {
+      headers: {
+        "user-agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0",
+        "sec-purpose": "prefetch",
+      },
+    });
+    expect(isAutomatedEmailLinkScanner(prefetchReq)).toBe(true);
+
+    const scannerReq = new Request("https://wotalerts.com/api/confirm?token=abc", {
+      headers: { "user-agent": "Mail-Tester LinkChecker/1.0" },
+    });
+    expect(isAutomatedEmailLinkScanner(scannerReq)).toBe(true);
+
+    const noUaReq = new Request("https://wotalerts.com/api/confirm?token=abc");
+    expect(isAutomatedEmailLinkScanner(noUaReq)).toBe(true);
   });
 });

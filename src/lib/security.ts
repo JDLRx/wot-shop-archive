@@ -85,3 +85,29 @@ export function hashIdentifier(prefix: string, value: string): string {
     .slice(0, 32);
   return `${prefix}:${digest}`;
 }
+
+const AUTOMATED_SCANNER_UA_RE =
+  /\b(mail-tester|proofpoint|barracuda|mimecast|fireeye|fortiguard|messagelabs|sophos|spamassassin|safelinks|urldefense|linkchecker|headlesschrome|phantomjs|slimerjs|curl|wget|python-requests|python-urllib|go-http-client|libwww-perl|okhttp|axios|node-fetch|slackbot|discordbot|telegrambot|twitterbot|facebookexternalhit|googlebot|bingbot|yandexbot|baiduspider|duckduckbot)\b/i;
+
+/**
+ * Detect automated email link-scanners (Outlook Safe Links, Proofpoint,
+ * mail-tester, link previewers, and prefetchers) so GET confirmation or
+ * unsubscribe links aren't accidentally triggered before a human clicks them.
+ */
+export function isAutomatedEmailLinkScanner(request: Request): boolean {
+  const purpose = (
+    request.headers.get("sec-purpose") ||
+    request.headers.get("purpose") ||
+    request.headers.get("x-purpose") ||
+    request.headers.get("x-moz") ||
+    ""
+  ).toLowerCase();
+  if (purpose.includes("prefetch") || purpose.includes("preview")) {
+    return true;
+  }
+
+  const ua = request.headers.get("user-agent")?.trim() ?? "";
+  if (!ua) return true;
+
+  return AUTOMATED_SCANNER_UA_RE.test(ua);
+}

@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { getDb, isDatabaseConfigured, subscriptions, tanks } from "@/db";
 import { CATALOG_CACHE_TAG, syncTankWatchersCount } from "@/lib/queries";
+import { isAutomatedEmailLinkScanner } from "@/lib/security";
 import {
   getSubscribedCookieOptions,
   parseSubscribedCookie,
@@ -18,7 +19,25 @@ import {
 
 export const dynamic = "force-dynamic";
 
+// Ignore HEAD probes from email link-checkers without consuming the token
+export async function HEAD() {
+  return new NextResponse(null, {
+    status: 200,
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
 export async function GET(request: Request) {
+  if (isAutomatedEmailLinkScanner(request)) {
+    return new NextResponse("OK", {
+      status: 200,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
   const url = new URL(request.url);
   const token = url.searchParams.get("token")?.trim();
 

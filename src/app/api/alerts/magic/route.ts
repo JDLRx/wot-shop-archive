@@ -7,6 +7,7 @@ import {
   serializeSubscribedCookie,
 } from "@/lib/cookies";
 import { CATALOG_CACHE_TAG, syncTankWatchersCount } from "@/lib/queries";
+import { isAutomatedEmailLinkScanner } from "@/lib/security";
 import {
   createAlertSessionToken,
   getAlertSessionCookieOptions,
@@ -15,7 +16,25 @@ import {
 
 export const dynamic = "force-dynamic";
 
+// Ignore HEAD probes from email link-checkers without triggering unsubscribe_all
+export async function HEAD() {
+  return new NextResponse(null, {
+    status: 200,
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
 export async function GET(request: Request) {
+  if (isAutomatedEmailLinkScanner(request)) {
+    return new NextResponse("OK", {
+      status: 200,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
   const url = new URL(request.url);
   const action = url.searchParams.get("action")?.trim();
   const token = url.searchParams.get("token")?.trim();
