@@ -1710,6 +1710,10 @@ npm run check:offers`}
                     "Subscribe to Alerts"
                   )}
                 </Button>
+                <p className="text-center text-[11px] text-muted-foreground">
+                  Your email is only used for tank restock alerts — never shared
+                  or sold, one-click unsubscribe anytime.
+                </p>
               </form>
             </>
           )}

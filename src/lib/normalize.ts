@@ -506,6 +506,6 @@ export function buildTankSlugMap<
 export function getSiteBaseUrl(): string {
   return (
     process.env.NEXT_PUBLIC_APP_URL ||
-    "https://wotalerts.vercel.app"
+    "https://wotalerts.com"
   ).replace(/\/+$/, "");
 }

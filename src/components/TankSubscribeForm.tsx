@@ -216,6 +216,10 @@ export function TankSubscribeForm({
                 <AlertDescription>{errorMsg}</AlertDescription>
               </Alert>
             )}
+            <p className="text-[11px] text-muted-foreground">
+              Your email is only used for tank restock alerts — never shared or
+              sold, one-click unsubscribe anytime.
+            </p>
           </form>
         )}
       </CardContent>
