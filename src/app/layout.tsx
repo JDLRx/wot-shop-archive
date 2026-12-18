@@ -36,12 +36,29 @@ export const metadata: Metadata = {
     description:
       "Back in the shop? You'll know first. Register your email for any World of Tanks vehicle and get alerted as soon as it goes on sale.",
     url: "/",
+    images: [
+      {
+        url: "/og-image.jpg",
+        width: 1200,
+        height: 630,
+        type: "image/jpeg",
+        alt: "WoTAlerts — Back in the shop? You'll know first.",
+      },
+    ],
   },
   twitter: {
     card: "summary_large_image",
     title: "WoTAlerts | Tank Sales & Restock Notifications",
     description:
       "Back in the shop? You'll know first. Register your email for any World of Tanks vehicle and get alerted as soon as it goes on sale.",
+    images: [
+      {
+        url: "/og-image.jpg",
+        width: 1200,
+        height: 630,
+        alt: "WoTAlerts — Back in the shop? You'll know first.",
+      },
+    ],
   },
   verification: process.env.GOOGLE_SITE_VERIFICATION
     ? { google: process.env.GOOGLE_SITE_VERIFICATION }
