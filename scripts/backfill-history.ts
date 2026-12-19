@@ -11,7 +11,9 @@ import {
 
 loadEnv({ path: ".env.local", override: false });
 
-const SPECIALS_BASE = "https://worldoftanks.eu/en/news/specials/";
+type Category = "specials" | "general-news";
+const GENERAL_OFFER_PATTERN =
+  /(box|boxes|chest|chests|crate|crates|footlocker|raumfalte|assembly-shop|auction|trade-in|special-offers|offers|bundles|caravan|black-market|battle-pass|holiday-ops|waffentrager|emerald|shamrock|serpentine|glorious-in-green|anniversary|marathon|premium-shop)/i;
 
 // Obvious non-tank special slugs to skip immediately without wasting Gemini quota
 const SKIP_SLUG_PATTERN =
@@ -21,15 +23,17 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function getPagesArg(): number {
-  const arg = process.argv.find((a) => a.startsWith("--pages="));
-  if (!arg) return 3;
-  const n = Number(arg.split("=")[1]);
-  return Number.isInteger(n) && n >= 1 && n <= 10 ? n : 3;
+function getPageArg(flag: string, fallback: number): number {
+  const arg = process.argv.find((a) => a.startsWith(flag + "="));
+  if (!arg) return fallback;
+  const n = Number(arg.slice(flag.length + 1));
+  if (!Number.isInteger(n) || n < 1 || n > 60) throw new Error(flag + " must be 1..60");
+  return n;
 }
 
-async function fetchArchivePageLinks(pageNo: number): Promise<string[]> {
-  const url = pageNo === 1 ? SPECIALS_BASE : `${SPECIALS_BASE}p${pageNo}/`;
+async function fetchArchivePageLinks(category: Category, pageNo: number): Promise<string[] | null> {
+  const base = `https://worldoftanks.eu/en/news/${category}/`;
+  const url = pageNo === 1 ? base : `${base}p${pageNo}/`;
   const res = await fetch(url, {
     headers: {
       "User-Agent": "WoTAlerts/1.0 (+https://github.com)",
@@ -38,15 +42,19 @@ async function fetchArchivePageLinks(pageNo: number): Promise<string[]> {
     cache: "no-store",
   });
 
+  if (res.status === 404) return null;
   if (!res.ok) {
     throw new Error(`Archive page ${pageNo} returned HTTP ${res.status}`);
   }
 
   const html = await res.text();
-  const matches = html.match(/\/en\/news\/specials\/[a-z0-9_-]+\//gi) ?? [];
+  const matches = html.match(new RegExp(`/en/news/${category}/[a-z0-9_-]+/`, "gi")) ?? [];
   const unique = new Set<string>();
   for (const path of matches) {
-    if (/^\/en\/news\/specials\/p\d+\/$/i.test(path)) continue;
+    const slug = path.split("/")[4];
+    if (/^p\d+$/i.test(slug)) continue;
+    if (category === "general-news" &&
+        (!GENERAL_OFFER_PATTERN.test(slug) || SKIP_SLUG_PATTERN.test(slug))) continue;
     unique.add(`https://worldoftanks.eu${path}`);
   }
   return Array.from(unique);
@@ -54,22 +62,32 @@ async function fetchArchivePageLinks(pageNo: number): Promise<string[]> {
 
 async function main() {
   const dryRun = process.argv.includes("--dry-run");
-  const pages = getPagesArg();
+  const pages = getPageArg("--pages", 3);
+  const startPage = getPageArg("--start-page", 1);
+  const rescanRich = process.argv.includes("--rescan-rich");
+  const category = process.argv.find((a) => a.startsWith("--category="))?.slice(11) ?? "specials";
+  if (category !== "specials" && category !== "general-news" && category !== "all") {
+    throw new Error("Expected --category=specials|general-news|all");
+  }
+  const categories: Category[] = category === "all" ? ["specials", "general-news"] : [category];
 
   console.log(
     `Starting one-time historical backfill across ${pages} archive page(s) (dryRun=${dryRun}, ZERO subscriber emails will be sent)...`
   );
 
   const allUrls = new Set<string>();
-  for (let p = 1; p <= pages; p++) {
-    const links = await fetchArchivePageLinks(p);
-    console.log(`Archive page ${p}: found ${links.length} specials article(s).`);
-    for (const link of links) allUrls.add(link);
-    if (p < pages) await sleep(350);
+  for (const section of categories) {
+    for (let p = startPage; p < startPage + pages; p++) {
+      await sleep(350);
+      const links = await fetchArchivePageLinks(section, p);
+      if (links === null) break;
+      console.log(`${section} page ${p}: found ${links.length} article(s).`);
+      for (const link of links) allUrls.add(link);
+    }
   }
 
   const urls = Array.from(allUrls);
-  console.log(`Total unique historical specials URLs: ${urls.length}`);
+  console.log(`Total unique historical URLs: ${urls.length}`);
 
   const db = getDb();
   const masterTanks = await db.select().from(tanks);
@@ -85,10 +103,13 @@ async function main() {
   for (let i = 0; i < urls.length; i += chunkSize) {
     const slice = urls.slice(i, i + chunkSize);
     const rows = await db
-      .select({ url: processedArticles.url })
+      .select({ url: processedArticles.url, status: processedArticles.status })
       .from(processedArticles)
       .where(inArray(processedArticles.url, slice));
-    for (const r of rows) processedSet.add(r.url);
+    for (const r of rows) {
+      if (rescanRich && r.status === "no_tank_sale") continue;
+      processedSet.add(r.url);
+    }
   }
 
   const pendingUrls = urls.filter((u) => !processedSet.has(u));
@@ -104,7 +125,7 @@ async function main() {
 
   for (let idx = 0; idx < pendingUrls.length; idx++) {
     const url = pendingUrls[idx];
-    const slug = url.replace(SPECIALS_BASE, "").replace(/\/$/, "");
+    const slug = url.split("/").at(-2)!;
 
     if (SKIP_SLUG_PATTERN.test(slug)) {
       skippedNonTank++;
