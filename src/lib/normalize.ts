@@ -380,7 +380,7 @@ const PERMANENT_ACQUISITION_MAP = new Map<number, TankAcquisitionInfo>([
   [7281, ACQUISITION_TEMPLATES.pm_c3], // Vz. 60S Dravec
   [67361, ACQUISITION_TEMPLATES.pm_c3], // Black Rock
 
-  // Permanent In-Game Bond Store (non-shop vehicles) (8)
+  // Permanent In-Game Bond Store (non-shop vehicles) (7)
   [63537, ACQUISITION_TEMPLATES.bond_store], // 121B
   [15905, ACQUISITION_TEMPLATES.bond_store], // M60
   [6225, ACQUISITION_TEMPLATES.bond_store], // FV215b
@@ -388,7 +388,6 @@ const PERMANENT_ACQUISITION_MAP = new Map<number, TankAcquisitionInfo>([
   [50689, ACQUISITION_TEMPLATES.bond_store], // Object 268 Version V
   [58881, ACQUISITION_TEMPLATES.bond_store], // IS-5 (Object 730)
   [63233, ACQUISITION_TEMPLATES.bond_store], // KV-4 Kreslavskiy
-  [32801, ACQUISITION_TEMPLATES.bond_store], // M47 Patton Improved
 
   // Onslaught Bond Shop (4)
   [60977, ACQUISITION_TEMPLATES.onslaught_shop], // 114 SP2
