@@ -13,8 +13,8 @@ export default async function HomePage() {
     "@context": "https://schema.org",
     "@type": "WebSite",
     name: "WoTAlerts",
-    alternateName: "WoT EU Tank Sales Tracker",
-    url: siteBaseUrl,
+    alternateName: "WoT Alerts",
+    url: `${siteBaseUrl}/`,
     description:
       "World of Tanks EU premium tank sale history, prices, and email notifications when a tank comes back to the shop.",
     potentialAction: {
