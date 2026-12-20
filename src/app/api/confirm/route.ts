@@ -62,18 +62,45 @@ export async function GET(request: Request) {
     return NextResponse.redirect(new URL("/?notice=invalid_token", url.origin));
   }
 
-  // Rotate verifyToken on confirmation so old email links cannot be replayed
-  const rotatedVerifyToken = crypto.randomBytes(24).toString("hex");
-  await db
-    .update(subscriptions)
-    .set({
-      verified: true,
-      verifiedAt: new Date(),
-      verifyToken: rotatedVerifyToken,
+  // Confirm ALL pending unverified subscriptions for this email in one click
+  // so users who queued multiple tanks before checking their inbox don't have
+  // to click multiple emails. Rotate every verifyToken so old links cannot replay.
+  const now = new Date();
+  const pendingForEmail = await db
+    .select({
+      id: subscriptions.id,
+      tankId: subscriptions.tankId,
     })
-    .where(eq(subscriptions.id, row.sub.id));
+    .from(subscriptions)
+    .where(
+      and(
+        eq(subscriptions.email, row.sub.email),
+        eq(subscriptions.verified, false)
+      )
+    );
 
-  await syncTankWatchersCount(row.sub.tankId);
+  const rowsToConfirm =
+    pendingForEmail.length > 0
+      ? pendingForEmail
+      : [{ id: row.sub.id, tankId: row.sub.tankId }];
+
+  const confirmedTankIds = new Set<number>();
+  for (const pending of rowsToConfirm) {
+    const rotatedVerifyToken = crypto.randomBytes(24).toString("hex");
+    await db
+      .update(subscriptions)
+      .set({
+        verified: true,
+        verifiedAt: now,
+        verifyToken: rotatedVerifyToken,
+      })
+      .where(eq(subscriptions.id, pending.id));
+    confirmedTankIds.add(pending.tankId);
+  }
+
+  for (const confirmedTankId of confirmedTankIds) {
+    await syncTankWatchersCount(confirmedTankId);
+  }
   revalidateTag(CATALOG_CACHE_TAG);
 
   // Merge existing cookie + all verified tanks for this email so the UI reflects every active alert
@@ -102,6 +129,9 @@ export async function GET(request: Request) {
   target.searchParams.set("notice", "confirmed");
   target.searchParams.set("tank", row.tankName);
   target.searchParams.set("tankTier", String(row.tankTier));
+  if (confirmedTankIds.size > 1) {
+    target.searchParams.set("count", String(confirmedTankIds.size));
+  }
 
   const response = NextResponse.redirect(target);
   response.cookies.set({

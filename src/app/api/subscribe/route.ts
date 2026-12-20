@@ -190,14 +190,14 @@ export async function POST(request: Request) {
     return response;
   }
 
-  // Per-email rate limit (10 attempts per hour) canonicalized to block Gmail +alias/dot flooding
+  // Per-email rate limit (5 attempts per hour) canonicalized to block Gmail +alias/dot flooding
   const emailKey = hashIdentifier(
     "sub:email",
     canonicalizeEmailForRateLimit(email)
   );
   const emailLimit = await checkRateLimit({
     key: emailKey,
-    maxRequests: 10,
+    maxRequests: 5,
     windowSeconds: 3600,
   });
   if (!emailLimit.allowed) {
@@ -224,31 +224,44 @@ export async function POST(request: Request) {
     return uniformResponse;
   }
 
-  // Enforce 10-minute resend cooldown for an already-pending (email, tankId)
-  if (
-    existing?.lastVerificationSentAt &&
-    Date.now() - existing.lastVerificationSentAt.getTime() < RESEND_COOLDOWN_MS
-  ) {
-    return uniformResponse;
+  // Block sending additional confirmation emails while any confirmation for this email is still pending
+  const pendingRows = await db
+    .select({
+      id: subscriptions.id,
+      tankId: subscriptions.tankId,
+      lastVerificationSentAt: subscriptions.lastVerificationSentAt,
+      tankName: tanks.name,
+    })
+    .from(subscriptions)
+    .innerJoin(tanks, eq(subscriptions.tankId, tanks.tankId))
+    .where(
+      and(eq(subscriptions.email, email), eq(subscriptions.verified, false))
+    );
+
+  const recentPending = pendingRows.find(
+    (row) =>
+      row.lastVerificationSentAt &&
+      Date.now() - row.lastVerificationSentAt.getTime() < RESEND_COOLDOWN_MS
+  );
+  if (recentPending) {
+    return NextResponse.json({
+      status: "confirmation_pending",
+      tankId,
+      pendingTankName: recentPending.tankName,
+      message:
+        "Please confirm your email in your inbox first before activating more tanks.",
+    });
   }
 
   // Cap total unverified pending subscriptions per email
-  if (!existing) {
-    const [pendingRow] = await db
-      .select({ total: count() })
-      .from(subscriptions)
-      .where(
-        and(eq(subscriptions.email, email), eq(subscriptions.verified, false))
-      );
-    if (Number(pendingRow?.total ?? 0) >= MAX_PENDING_PER_EMAIL) {
-      return NextResponse.json(
-        {
-          error:
-            "Too many unconfirmed alerts for this email. Please confirm an existing email first.",
-        },
-        { status: 429 }
-      );
-    }
+  if (!existing && pendingRows.length >= MAX_PENDING_PER_EMAIL) {
+    return NextResponse.json(
+      {
+        error:
+          "Too many unconfirmed alerts for this email. Please confirm an existing email first.",
+      },
+      { status: 429 }
+    );
   }
 
   const verifyToken = crypto.randomBytes(24).toString("hex");

@@ -5,12 +5,12 @@ import Link from "next/link";
 import {
   Bell,
   BellOff,
-  Check,
   CheckCircle2,
   Loader2,
   LogOut,
-  MailCheck,
+  Mail,
   Trash2,
+  XCircle,
 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -83,6 +83,7 @@ export function ManageAlertsButton() {
   const [emailInput, setEmailInput] = useState("");
   const [sendingLink, setSendingLink] = useState(false);
   const [sentToEmail, setSentToEmail] = useState<string | null>(null);
+  const [sentMode, setSentMode] = useState<"sent" | "cooldown">("sent");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadSession = useCallback(async () => {
@@ -223,6 +224,7 @@ export function ManageAlertsButton() {
         setErrorMsg(data.error || "Could not send link.");
       } else {
         saveStoredEmail(trimmed);
+        setSentMode(data.status === "cooldown" ? "cooldown" : "sent");
         setSentToEmail(trimmed);
       }
     } catch {
@@ -450,14 +452,60 @@ export function ManageAlertsButton() {
                 </Button>
               </div>
             </div>
-          ) : sentToEmail ? (
+          ) : sentToEmail && sentMode === "cooldown" ? (
             <div className="space-y-5 py-2 text-center">
-              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-emerald-500/40 bg-emerald-500/15 text-emerald-500 animate-pop-in">
-                <MailCheck className="h-7 w-7" />
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border-2 border-red-500/40 bg-red-500/15 text-red-500 animate-pop-in">
+                <XCircle className="h-7 w-7" />
               </div>
 
               <DialogHeader className="sm:text-center">
-                <DialogTitle className="text-xl">Check your inbox!</DialogTitle>
+                <DialogTitle className="text-xl">Link Already Sent</DialogTitle>
+                <DialogDescription className="text-sm leading-relaxed">
+                  We already sent a management link to{" "}
+                  <strong className="font-semibold text-foreground break-all">
+                    {sentToEmail}
+                  </strong>{" "}
+                  within the last 10 minutes.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs leading-relaxed text-red-700 dark:text-red-300 text-left">
+                <strong>No extra email was sent</strong> to keep your inbox free
+                of spam. Please open the link we already sent (check spam if
+                needed), or try again in a few minutes.
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    setSentToEmail(null);
+                  }}
+                  className="w-full bg-red-600 text-white hover:bg-red-500 dark:bg-red-600 dark:hover:bg-red-500 animate-pop-in"
+                >
+                  <Mail className="h-4 w-4" />
+                  Got it — I&apos;ll Check My Inbox
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setSentToEmail(null)}
+                  className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground cursor-pointer"
+                >
+                  Try another email address
+                </button>
+              </div>
+            </div>
+          ) : sentToEmail ? (
+            <div className="space-y-5 py-2 text-center">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border-2 border-amber-500/40 bg-amber-500/15 text-amber-500 animate-pop-in">
+                <Mail className="h-7 w-7" />
+              </div>
+
+              <DialogHeader className="sm:text-center">
+                <DialogTitle className="text-xl">
+                  Action Required — Check Your Inbox
+                </DialogTitle>
                 <DialogDescription className="text-sm leading-relaxed">
                   If{" "}
                   <strong className="font-semibold text-foreground break-all">
@@ -468,10 +516,10 @@ export function ManageAlertsButton() {
                 </DialogDescription>
               </DialogHeader>
 
-              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs leading-relaxed text-emerald-700 dark:text-emerald-300">
-                Open the link in your email to view every watched tank, unlock
-                1-click alerts on this browser, or unsubscribe from everything
-                in one click.
+              <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-800 dark:text-amber-200 text-left">
+                Open the link in your email (check spam if needed) to view every
+                watched tank, unlock 1-click alerts on this browser, or
+                unsubscribe from everything in one click.
               </div>
 
               <div className="space-y-2 pt-1">
@@ -481,10 +529,10 @@ export function ManageAlertsButton() {
                     setOpen(false);
                     setSentToEmail(null);
                   }}
-                  className="w-full bg-emerald-600 text-white hover:bg-emerald-500 dark:bg-emerald-600 dark:hover:bg-emerald-500 animate-pop-in"
+                  className="w-full bg-amber-500 text-zinc-950 hover:bg-amber-400 dark:bg-amber-500 dark:text-zinc-950 dark:hover:bg-amber-400 font-semibold animate-pop-in"
                 >
-                  <Check className="h-4 w-4" strokeWidth={2.5} />
-                  Email Sent — Done
+                  <Mail className="h-4 w-4" />
+                  Got it — I&apos;ll Check My Inbox
                 </Button>
                 <button
                   type="button"

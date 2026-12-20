@@ -6,9 +6,10 @@ import {
   Check,
   CheckCircle2,
   Loader2,
-  MailCheck,
+  Mail,
   Sparkles,
   Trash2,
+  XCircle,
 } from "lucide-react";
 import {
   notifyAlertsChanged,
@@ -77,6 +78,10 @@ export function TankSubscribeForm({
   const [justActivated, setJustActivated] = useState(false);
   const [email, setEmail] = useState("");
   const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    email: string;
+    pendingTankName?: string;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -174,6 +179,7 @@ export function TankSubscribeForm({
     const trimmedEmail = email.trim();
     setSubmitting(true);
     setErrorMsg(null);
+    setPendingConfirm(null);
 
     try {
       const res = await fetch("/api/subscribe", {
@@ -188,6 +194,16 @@ export function TankSubscribeForm({
         setIsSubscribed(true);
         setJustActivated(true);
         notifyAlertsChanged();
+      } else if (data.status === "confirmation_pending") {
+        saveStoredEmail(trimmedEmail);
+        setPendingConfirm({
+          email: trimmedEmail,
+          pendingTankName:
+            typeof data.pendingTankName === "string"
+              ? data.pendingTankName
+              : undefined,
+        });
+        setEmail(trimmedEmail);
       } else {
         saveStoredEmail(trimmedEmail);
         setSubmittedEmail(trimmedEmail);
@@ -206,15 +222,21 @@ export function TankSubscribeForm({
         <div className="flex items-center gap-2.5">
           <span
             className={
-              submittedEmail || (isSubscribed && justActivated)
-                ? "flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-500/40 bg-emerald-500/15 text-emerald-500 animate-pop-in"
-                : isSubscribed
-                  ? "flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                  : "flex h-9 w-9 items-center justify-center rounded-lg border bg-secondary text-foreground"
+              pendingConfirm
+                ? "flex h-9 w-9 items-center justify-center rounded-lg border-2 border-red-500/40 bg-red-500/15 text-red-500 animate-pop-in"
+                : submittedEmail
+                  ? "flex h-9 w-9 items-center justify-center rounded-lg border-2 border-amber-500/40 bg-amber-500/15 text-amber-500 animate-pop-in"
+                  : isSubscribed && justActivated
+                    ? "flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-500/40 bg-emerald-500/15 text-emerald-500 animate-pop-in"
+                    : isSubscribed
+                      ? "flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                      : "flex h-9 w-9 items-center justify-center rounded-lg border bg-secondary text-foreground"
             }
           >
-            {submittedEmail ? (
-              <MailCheck className="h-4 w-4" />
+            {pendingConfirm ? (
+              <XCircle className="h-4 w-4" />
+            ) : submittedEmail ? (
+              <Mail className="h-4 w-4" />
             ) : isSubscribed ? (
               <CheckCircle2 className="h-4 w-4" />
             ) : (
@@ -223,14 +245,27 @@ export function TankSubscribeForm({
           </span>
           <div>
             <CardTitle className="text-base">
-              {submittedEmail
-                ? "Check your inbox!"
-                : isSubscribed
-                  ? `Alert Active for ${tankName}`
-                  : `Get Restock Alerts for ${tankName}`}
+              {pendingConfirm
+                ? "Confirm Your Email First"
+                : submittedEmail
+                  ? "Action Required — Check Your Inbox"
+                  : isSubscribed
+                    ? `Alert Active for ${tankName}`
+                    : `Get Restock Alerts for ${tankName}`}
             </CardTitle>
             <CardDescription className="mt-0.5">
-              {submittedEmail ? (
+              {pendingConfirm ? (
+                <>
+                  A confirmation email is already waiting in{" "}
+                  <strong className="font-semibold text-foreground">
+                    {pendingConfirm.email}
+                  </strong>
+                  {pendingConfirm.pendingTankName
+                    ? ` (for ${pendingConfirm.pendingTankName})`
+                    : ""}
+                  .
+                </>
+              ) : submittedEmail ? (
                 <>
                   We sent a confirmation link to{" "}
                   <strong className="font-semibold text-foreground">
@@ -339,20 +374,47 @@ export function TankSubscribeForm({
               </Alert>
             )}
           </div>
-        ) : submittedEmail ? (
+        ) : pendingConfirm ? (
           <div className="space-y-3 animate-pop-in">
-            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs leading-relaxed text-emerald-700 dark:text-emerald-300">
-              Click the link in your email to activate your alert and unlock
-              instant 1-click alerts for all future tanks in this browser.
+            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs leading-relaxed text-red-700 dark:text-red-300">
+              <strong>No extra email was sent</strong> to keep your inbox free
+              of spam. Please open the confirmation email in your inbox first —
+              once confirmed, you can add {tankName} and any other tank in{" "}
+              <strong>1 click</strong>.
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <Button
                 type="button"
                 disabled
-                className="bg-emerald-600 text-white opacity-100 dark:bg-emerald-600"
+                className="bg-red-600 text-white opacity-100 dark:bg-red-600"
               >
-                <Check className="h-4 w-4" strokeWidth={2.5} />
-                Confirmation Email Sent
+                <XCircle className="h-4 w-4" />
+                Confirm Email in Inbox First
+              </Button>
+              <button
+                type="button"
+                onClick={() => setPendingConfirm(null)}
+                className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground cursor-pointer"
+              >
+                Try another email
+              </button>
+            </div>
+          </div>
+        ) : submittedEmail ? (
+          <div className="space-y-3 animate-pop-in">
+            <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-800 dark:text-amber-200">
+              <strong>Your alert is not active yet!</strong> Click the link in
+              your email to activate your alert — after confirming once, every
+              future tank is instant 1-click.
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="button"
+                disabled
+                className="bg-amber-500 text-zinc-950 font-semibold opacity-100 dark:bg-amber-500 dark:text-zinc-950"
+              >
+                <Mail className="h-4 w-4" />
+                Waiting for Inbox Confirmation
               </Button>
               <button
                 type="button"

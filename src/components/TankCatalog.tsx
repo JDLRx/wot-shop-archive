@@ -28,12 +28,13 @@ import {
   History,
   Info,
   Loader2,
-  MailCheck,
+  Mail,
   RotateCcw,
   Search,
   Sparkles,
   Trash2,
   X,
+  XCircle,
 } from "lucide-react";
 import {
   notifyAlertsChanged,
@@ -693,8 +694,9 @@ export function TankCatalog({
   const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [subFeedback, setSubFeedback] = useState<{
-    type: "success" | "error";
+    type: "success" | "pending" | "error";
     text: string;
+    pendingTankName?: string;
   } | null>(null);
 
   // Sale history dialog state + client cache so re-opening a tank is instant
@@ -1106,6 +1108,20 @@ export function TankCatalog({
         setSubscribeTank(null);
         notifyAlertsChanged();
         showInstantToast(subscribeTank.tankId, subscribeTank.name, "added");
+      } else if (data.status === "confirmation_pending") {
+        saveStoredEmail(trimmedEmail);
+        setSubmittedEmail(trimmedEmail);
+        setSubFeedback({
+          type: "pending",
+          text:
+            data.message ||
+            "Please confirm your email in your inbox first before activating more tanks.",
+          pendingTankName:
+            typeof data.pendingTankName === "string"
+              ? data.pendingTankName
+              : undefined,
+        });
+        setEmail(trimmedEmail);
       } else {
         saveStoredEmail(trimmedEmail);
         setSubmittedEmail(trimmedEmail);
@@ -1148,17 +1164,41 @@ export function TankCatalog({
               </div>
 
               <DialogHeader className="sm:text-center">
-                <DialogTitle className="text-xl">Alert Activated!</DialogTitle>
+                <DialogTitle className="text-xl">
+                  {noticeCount && noticeCount > 1
+                    ? `${noticeCount} Alerts Activated!`
+                    : "Alert Activated!"}
+                </DialogTitle>
                 <DialogDescription className="text-sm leading-relaxed">
-                  You&apos;re all set — we&apos;ll email you automatically as
-                  soon as{" "}
-                  <strong className="font-semibold text-foreground">
-                    {noticeTankTier && TIER_ROMAN[noticeTankTier]
-                      ? `Tier ${TIER_ROMAN[noticeTankTier]} `
-                      : ""}
-                    {noticeTank || "your tank"}
-                  </strong>{" "}
-                  returns to the WoT EU shop.
+                  {noticeCount && noticeCount > 1 ? (
+                    <>
+                      You&apos;re all set — we confirmed your email and
+                      activated all{" "}
+                      <strong className="font-semibold text-foreground">
+                        {noticeCount} pending tank alerts
+                      </strong>{" "}
+                      (including{" "}
+                      <strong className="font-semibold text-foreground">
+                        {noticeTankTier && TIER_ROMAN[noticeTankTier]
+                          ? `Tier ${TIER_ROMAN[noticeTankTier]} `
+                          : ""}
+                        {noticeTank || "your tank"}
+                      </strong>
+                      ).
+                    </>
+                  ) : (
+                    <>
+                      You&apos;re all set — we&apos;ll email you automatically
+                      as soon as{" "}
+                      <strong className="font-semibold text-foreground">
+                        {noticeTankTier && TIER_ROMAN[noticeTankTier]
+                          ? `Tier ${TIER_ROMAN[noticeTankTier]} `
+                          : ""}
+                        {noticeTank || "your tank"}
+                      </strong>{" "}
+                      returns to the WoT EU shop.
+                    </>
+                  )}
                 </DialogDescription>
               </DialogHeader>
 
@@ -1969,14 +2009,78 @@ npm run check:offers`}
         }}
       >
         <DialogContent>
-          {submittedEmail && subFeedback?.type === "success" && subscribeTank ? (
+          {submittedEmail && subFeedback?.type === "pending" && subscribeTank ? (
             <div className="space-y-5 py-2 text-center">
-              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-emerald-500/40 bg-emerald-500/15 text-emerald-500 animate-pop-in">
-                <MailCheck className="h-7 w-7" />
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border-2 border-red-500/40 bg-red-500/15 text-red-500 animate-pop-in">
+                <XCircle className="h-7 w-7" />
               </div>
 
               <DialogHeader className="sm:text-center">
-                <DialogTitle className="text-xl">Check your inbox!</DialogTitle>
+                <DialogTitle className="text-xl">
+                  Confirm Your Email First
+                </DialogTitle>
+                <DialogDescription className="text-sm leading-relaxed">
+                  A confirmation email is already waiting in{" "}
+                  <strong className="font-semibold text-foreground break-all">
+                    {submittedEmail}
+                  </strong>
+                  {subFeedback.pendingTankName ? (
+                    <>
+                      {" "}
+                      (for{" "}
+                      <strong className="font-semibold text-foreground">
+                        {subFeedback.pendingTankName}
+                      </strong>
+                      )
+                    </>
+                  ) : null}
+                  .
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs leading-relaxed text-red-700 dark:text-red-300 text-left">
+                <strong>No extra email was sent</strong> to keep your inbox free
+                of spam. Please open the confirmation email in your inbox first
+                (check spam if needed) — once confirmed, you can add{" "}
+                <strong>{subscribeTank.name}</strong> and any other tank in{" "}
+                <strong>1 click</strong> with zero extra emails.
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setSubscribeTank(null);
+                    setSubmittedEmail(null);
+                    setSubFeedback(null);
+                  }}
+                  className="w-full bg-red-600 text-white hover:bg-red-500 dark:bg-red-600 dark:hover:bg-red-500 animate-pop-in"
+                >
+                  <Mail className="h-4 w-4" />
+                  Got it — I&apos;ll Confirm in My Inbox First
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubmittedEmail(null);
+                    setSubFeedback(null);
+                  }}
+                  className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground cursor-pointer"
+                >
+                  Typed the wrong email? Try another address
+                </button>
+              </div>
+            </div>
+          ) : submittedEmail && subFeedback?.type === "success" && subscribeTank ? (
+            <div className="space-y-5 py-2 text-center">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border-2 border-amber-500/40 bg-amber-500/15 text-amber-500 animate-pop-in">
+                <Mail className="h-7 w-7" />
+              </div>
+
+              <DialogHeader className="sm:text-center">
+                <DialogTitle className="text-xl">
+                  Action Required — Check Your Inbox
+                </DialogTitle>
                 <DialogDescription className="text-sm leading-relaxed">
                   We sent a confirmation link to{" "}
                   <strong className="font-semibold text-foreground break-all">
@@ -1990,10 +2094,12 @@ npm run check:offers`}
                 </DialogDescription>
               </DialogHeader>
 
-              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs leading-relaxed text-emerald-700 dark:text-emerald-300">
-                Click the link in your email to activate your alert. If you
-                already confirmed this tank earlier, you&apos;re all set — check
-                your spam folder if nothing arrives within a minute.
+              <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-800 dark:text-amber-200 text-left">
+                <strong>Your alert is not active yet!</strong> Open your inbox
+                and click the confirmation link (check spam if nothing arrives
+                within a minute). You only need to confirm{" "}
+                <strong>once</strong> — after that, every other tank is instant
+                1-click.
               </div>
 
               <div className="space-y-2 pt-1">
@@ -2004,10 +2110,10 @@ npm run check:offers`}
                     setSubmittedEmail(null);
                     setSubFeedback(null);
                   }}
-                  className="w-full bg-emerald-600 text-white hover:bg-emerald-500 dark:bg-emerald-600 dark:hover:bg-emerald-500 animate-pop-in"
+                  className="w-full bg-amber-500 text-zinc-950 hover:bg-amber-400 dark:bg-amber-500 dark:text-zinc-950 dark:hover:bg-amber-400 font-semibold animate-pop-in"
                 >
-                  <Check className="h-4 w-4" strokeWidth={2.5} />
-                  Email Sent — Done
+                  <Mail className="h-4 w-4" />
+                  Got it — I&apos;ll Check My Inbox
                 </Button>
                 <button
                   type="button"

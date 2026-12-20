@@ -56,13 +56,28 @@ export async function POST(request: Request) {
 
   const email = parsed.data.email.toLowerCase();
 
-  const emailKey = hashIdentifier(
-    "manage:email",
-    canonicalizeEmailForRateLimit(email)
-  );
+  const canonicalEmail = canonicalizeEmailForRateLimit(email);
+
+  // Enforce a 10-minute cooldown per email so callers cannot spam multiple links in seconds
+  const cooldownKey = hashIdentifier("manage:cooldown", canonicalEmail);
+  const cooldownLimit = await checkRateLimit({
+    key: cooldownKey,
+    maxRequests: 1,
+    windowSeconds: 600,
+  });
+  if (!cooldownLimit.allowed) {
+    return NextResponse.json({
+      ok: true,
+      status: "cooldown",
+      message:
+        "A management link was already sent recently. Please check your inbox (including spam) before requesting another.",
+    });
+  }
+
+  const emailKey = hashIdentifier("manage:email", canonicalEmail);
   const emailLimit = await checkRateLimit({
     key: emailKey,
-    maxRequests: 5,
+    maxRequests: 3,
     windowSeconds: 3600,
   });
   if (!emailLimit.allowed) {
