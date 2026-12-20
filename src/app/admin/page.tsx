@@ -21,7 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { TIER_ROMAN } from "@/lib/normalize";
+import { matchesSearch, TIER_ROMAN } from "@/lib/normalize";
 import type { TankWithSaleSummary } from "@/lib/queries";
 
 export default function AdminPage() {
@@ -102,9 +102,7 @@ export default function AdminPage() {
   }
 
   const filteredTanks = tankQuery.trim()
-    ? tanks.filter((t) =>
-        t.name.toLowerCase().includes(tankQuery.trim().toLowerCase())
-      )
+    ? tanks.filter((t) => matchesSearch(t.name, tankQuery))
     : tanks;
 
   async function handleSubmit(e: React.FormEvent) {

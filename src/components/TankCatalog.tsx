@@ -85,6 +85,8 @@ import {
   SUBSCRIBED_COOKIE_NAME,
 } from "@/lib/cookies";
 import {
+  compactSearchText,
+  foldSearchText,
   formatChannel,
   formatNation,
   formatRelativeDays,
@@ -667,7 +669,8 @@ export function TankCatalog({
 
       return {
         tank,
-        searchKey: `${tank.name} ${tank.shortName}`.toLowerCase(),
+        searchKey: foldSearchText(`${tank.name} ${tank.shortName}`),
+        searchKeyCompact: compactSearchText(`${tank.name} ${tank.shortName}`),
         lastSoldMs: startDate ? startDate.getTime() : null,
         comparablePrice: getComparablePrice(tank),
         price: getPriceDisplay(tank),
@@ -724,11 +727,17 @@ export function TankCatalog({
   }
 
   const filteredTanks = useMemo(() => {
-    const q = deferredSearch.trim().toLowerCase();
+    const q = foldSearchText(deferredSearch).trim();
+    const qCompact = compactSearchText(q);
 
     const list = indexedTanks.filter((item) => {
       const t = item.tank;
-      if (q && !item.searchKey.includes(q)) return false;
+      if (
+        q &&
+        !item.searchKey.includes(q) &&
+        !(qCompact && item.searchKeyCompact.includes(qCompact))
+      )
+        return false;
       if (selectedTiers.size > 0 && !selectedTiers.has(t.tier)) return false;
       if (selectedNations.size > 0 && !selectedNations.has(t.nation))
         return false;

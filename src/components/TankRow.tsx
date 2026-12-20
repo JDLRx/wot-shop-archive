@@ -34,7 +34,10 @@ export interface TankPriceDisplay {
 
 export interface IndexedTank {
   tank: TankWithSaleSummary;
+  /** Accent-folded lowercase name + short name (Škoda → skoda) */
   searchKey: string;
+  /** searchKey with spaces/dashes/dots removed (XM-57 → xm57) */
+  searchKeyCompact: string;
   lastSoldMs: number | null;
   comparablePrice: number | null;
   price: TankPriceDisplay;

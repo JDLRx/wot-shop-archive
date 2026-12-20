@@ -15,6 +15,47 @@ export function normalizeTankName(name: string): string {
     .toLowerCase();
 }
 
+const NON_DECOMPOSING_CHARS: Record<string, string> = {
+  ł: "l",
+  ø: "o",
+  ß: "ss",
+  æ: "ae",
+  œ: "oe",
+  đ: "d",
+  ı: "i",
+};
+
+/**
+ * Fold a string for user-facing search: lowercase, strip accents
+ * (Škoda → skoda, Châtillon → chatillon) and map letters that Unicode
+ * does not decompose (ł, ø, ß, æ, œ).
+ */
+export function foldSearchText(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[łøßæœđı]/g, (ch) => NON_DECOMPOSING_CHARS[ch] ?? ch);
+}
+
+/** Folded text with every non-alphanumeric character removed (XM-57 → xm57). */
+export function compactSearchText(text: string): string {
+  return foldSearchText(text).replace(/[^a-z0-9]+/g, "");
+}
+
+/**
+ * Accent-, case- and punctuation-insensitive substring match.
+ * `haystack` / `query` may be pre-folded with `foldSearchText`.
+ */
+export function matchesSearch(haystack: string, query: string): boolean {
+  const q = foldSearchText(query).trim();
+  if (!q) return true;
+  const h = foldSearchText(haystack);
+  if (h.includes(q)) return true;
+  const qc = compactSearchText(q);
+  return qc.length > 0 && compactSearchText(h).includes(qc);
+}
+
 export function normalizeHttpsUrl(url: string | null | undefined): string | null {
   if (!url) return null;
   return url.replace(/^http:\/\//i, "https://");
