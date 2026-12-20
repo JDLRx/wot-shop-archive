@@ -19,6 +19,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
@@ -31,6 +32,7 @@ import {
   Mail,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   X,
@@ -359,16 +361,72 @@ export function TankCatalog({
   const [selectedTypes, setSelectedTypes] = useState<Set<string>>(
     () => new Set()
   );
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filterCount = selectedNations.size + selectedTypes.size + selectedTiers.size;
   const [onlyOnSale, setOnlyOnSale] = useState(false);
   const [onlyWithHistory, setOnlyWithHistory] = useState(false);
   const [onlySubscribed, setOnlySubscribed] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
+  const sourceBarRef = useRef<HTMLDivElement>(null);
+  const activeSourceRef = useRef<HTMLButtonElement>(null);
+
+  // Reveal the selected pill on shared links and after resetting filters.
+  useEffect(() => {
+    const pill = activeSourceRef.current;
+    const bar = sourceBarRef.current;
+    if (pill && bar && bar.scrollWidth > bar.clientWidth) {
+      bar.scrollLeft = pill.offsetLeft - (bar.clientWidth - pill.offsetWidth) / 2;
+    }
+  }, [sourceFilter]);
+
   const [sortField, setSortField] = useState<SortField>("lastSold");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [currentPage, setCurrentPage] = useState(1);
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
   const urlHydratedRef = useRef(false);
   const catalogTopRef = useRef<HTMLDivElement | null>(null);
+
+  const searchBarRef = useRef<HTMLDivElement>(null);
+
+  // The navbar changes height at sm. Keep pagination jumps below both sticky rows.
+  useEffect(() => {
+    const navbar = document.querySelector("body > header");
+    const searchBar = searchBarRef.current;
+    const results = catalogTopRef.current;
+    if (!navbar || !searchBar || !results) return;
+
+    const measure = () => {
+      const top = navbar.getBoundingClientRect().height;
+      searchBar.style.setProperty("--navbar-height", `${top}px`);
+      results.style.setProperty("--catalog-offset", `${top + searchBar.offsetHeight + 12}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(navbar);
+    observer.observe(searchBar);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const bar = sourceBarRef.current;
+    if (!bar) return;
+
+    // Mask the strip so both themes show the card beneath it and taps pass through.
+    const updateEdges = () => {
+      const remaining = bar.scrollWidth - bar.clientWidth - bar.scrollLeft;
+      bar.style.setProperty("--fade-left", bar.scrollLeft > 1 ? "1.5rem" : "0px");
+      bar.style.setProperty("--fade-right", remaining > 1 ? "1.5rem" : "0px");
+    };
+    const observer = new ResizeObserver(updateEdges);
+    observer.observe(bar);
+    for (const pill of bar.children) observer.observe(pill);
+    bar.addEventListener("scroll", updateEdges, { passive: true });
+    updateEdges();
+    return () => {
+      bar.removeEventListener("scroll", updateEdges);
+      observer.disconnect();
+    };
+  }, []);
 
   const { onSaleCount, battlePassCount, lootBoxesCount, eventCount, rewardsCount } =
     useMemo(() => {
@@ -395,7 +453,7 @@ export function TankCatalog({
     }, [initialTanks]);
 
   const availableTiers = useMemo(() => {
-    const tierSet = new Set<number>([2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    const tierSet = new Set<number>([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     for (const t of initialTanks) {
       if (t.tier >= 1) tierSet.add(t.tier);
     }
@@ -432,11 +490,27 @@ export function TankCatalog({
     setCurrentPage(1);
   }
 
+  const activeChips = [
+    ...Array.from(selectedNations, (nation) => ({
+      key: `nation-${nation}`,
+      label: formatNation(nation),
+      remove: () => toggleNation(nation),
+    })),
+    ...Array.from(selectedTypes, (type) => ({
+      key: `class-${type}`,
+      label: formatTankType(type),
+      remove: () => toggleType(type),
+    })),
+    ...Array.from(selectedTiers, (tier) => ({
+      key: `tier-${tier}`,
+      label: `Tier ${TIER_ROMAN[tier] ?? tier}`,
+      remove: () => toggleTier(tier),
+    })),
+  ];
+
   const hasActiveFilters =
     search.trim().length > 0 ||
-    selectedTiers.size > 0 ||
-    selectedNations.size > 0 ||
-    selectedTypes.size > 0 ||
+    filterCount > 0 ||
     onlyOnSale ||
     onlyWithHistory ||
     onlySubscribed ||
@@ -861,7 +935,7 @@ export function TankCatalog({
           onClick={() => goToPage(1, scrollToTop)}
           disabled={safePage === 1}
           aria-label="First page"
-          className="h-6 w-6 p-0"
+          className="size-9 md:size-6 p-0"
         >
           <ChevronsLeft className="h-3.5 w-3.5" />
         </Button>
@@ -872,16 +946,19 @@ export function TankCatalog({
           onClick={() => goToPage(safePage - 1, scrollToTop)}
           disabled={safePage === 1}
           aria-label="Previous page"
-          className="h-6 w-6 p-0"
+          className="size-9 md:size-6 p-0"
         >
           <ChevronLeft className="h-3.5 w-3.5" />
         </Button>
 
+        <span className="px-2 text-xs font-medium tabular-nums md:hidden" aria-current="page">
+          {safePage} / {totalPages}
+        </span>
         {paginationItems.map((entry, idx) =>
           entry === "ellipsis" ? (
             <span
               key={`ellipsis-${idx}`}
-              className="px-1.5 text-xs text-muted-foreground select-none"
+              className="hidden md:inline px-1.5 text-xs text-muted-foreground select-none"
             >
               …
             </span>
@@ -893,7 +970,7 @@ export function TankCatalog({
               size="sm"
               onClick={() => goToPage(entry, scrollToTop)}
               aria-current={entry === safePage ? "page" : undefined}
-              className="h-6 min-w-[26px] px-1.5 text-xs tabular-nums"
+              className="hidden md:inline-flex h-6 min-w-[26px] px-1.5 text-xs tabular-nums"
             >
               {entry}
             </Button>
@@ -907,7 +984,7 @@ export function TankCatalog({
           onClick={() => goToPage(safePage + 1, scrollToTop)}
           disabled={safePage === totalPages}
           aria-label="Next page"
-          className="h-6 w-6 p-0"
+          className="size-9 md:size-6 p-0"
         >
           <ChevronRight className="h-3.5 w-3.5" />
         </Button>
@@ -918,7 +995,7 @@ export function TankCatalog({
           onClick={() => goToPage(totalPages, scrollToTop)}
           disabled={safePage === totalPages}
           aria-label="Last page"
-          className="h-6 w-6 p-0"
+          className="size-9 md:size-6 p-0"
         >
           <ChevronsRight className="h-3.5 w-3.5" />
         </Button>
@@ -1145,7 +1222,7 @@ export function TankCatalog({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3 md:space-y-6">
       {/* Shared hidden SVG sprite so 50 rows reuse flag & class symbols */}
       <WotIconSprite />
 
@@ -1460,12 +1537,16 @@ npm run check:offers`}
       )}
 
       {/* WoT-style garage filter bar (inspired by Tomato.gg & Skill4ltu.eu) */}
-      <Card className="py-3 gap-0">
-        <CardContent className="px-4 space-y-2.5">
+      {/* On mobile, let the sticky row travel the full length of the catalog. */}
+      <Card className="py-3 gap-0 max-md:contents">
+        <CardContent className="max-md:contents md:px-4 md:mb-2.5">
           {/* Row 1: Search + Nation Flags + Tank Class Icons + Roman Tiers */}
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2.5">
+          <div
+            ref={searchBarRef}
+            className="flex flex-wrap items-center gap-2.5 max-md:sticky max-md:top-[var(--navbar-height,4rem)] max-md:z-20 max-md:rounded-xl max-md:border max-md:bg-card/95 max-md:p-3 max-md:shadow-sm max-md:backdrop-blur-md"
+          >
             {/* Search input */}
-            <div className="relative w-full sm:w-[210px] shrink-0">
+            <div className="relative min-w-0 flex-1 md:flex-none md:w-[210px]">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 type="text"
@@ -1474,8 +1555,9 @@ npm run check:offers`}
                   setSearch(e.target.value);
                   setCurrentPage(1);
                 }}
+                aria-label="Search vehicles"
                 placeholder="Search vehicles..."
-                className="h-8 pl-8 pr-7 text-xs"
+                className="h-10 pl-8 pr-7 text-base placeholder:text-xs md:h-8 md:text-xs"
               />
               {search && (
                 <button
@@ -1492,110 +1574,157 @@ npm run check:offers`}
               )}
             </div>
 
-            <div className="hidden xl:block h-5 w-px bg-border shrink-0" />
-
-            {/* Nation flag multi-select strip */}
-            <div
-              role="group"
-              aria-label="Filter by nation"
-              className="flex flex-wrap items-center gap-0.5 rounded-md border border-border/80 bg-background/55 dark:bg-input/20 p-0.5"
+            <Button
+              type="button"
+              variant="outline"
+              className="h-10 gap-1.5 text-xs md:hidden"
+              aria-expanded={filtersOpen}
+              aria-controls="vehicle-filters"
+              onClick={() => setFiltersOpen((open) => !open)}
             >
-              {WOT_NATION_ORDER.map((nation) => {
-                const active = selectedNations.has(nation);
-                const dimmed = selectedNations.size > 0 && !active;
-                const label = NATION_LABELS[nation] ?? nation;
-                return (
+              <SlidersHorizontal />
+              Filters
+              {filterCount > 0 && (
+                <Badge className="h-5 min-w-5 rounded-full px-1">{filterCount}</Badge>
+              )}
+              <ChevronDown className={filtersOpen ? "rotate-180" : ""} />
+            </Button>
+
+            {activeChips.length > 0 && (
+              <div
+                role="group"
+                aria-label="Active vehicle filters"
+                className="flex w-full min-w-0 gap-1.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none] md:hidden"
+              >
+                {activeChips.map(({ key, label, remove }) => (
                   <button
-                    key={nation}
+                    key={key}
                     type="button"
-                    onClick={() => toggleNation(nation)}
-                    aria-pressed={active}
-                    title={label}
-                    className={`inline-flex h-7 w-8 items-center justify-center rounded-[4px] transition cursor-pointer ${
-                      active
-                        ? "bg-accent ring-1 ring-foreground/45 shadow-xs"
-                        : "hover:bg-accent/70"
-                    } ${dimmed ? "opacity-35 hover:opacity-80" : "opacity-100"}`}
+                    aria-label={`Remove ${label} filter`}
+                    onClick={remove}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border bg-secondary px-2.5 text-xs font-medium text-secondary-foreground hover:bg-accent focus-visible:outline-offset-[-2px]"
                   >
-                    <NationFlag nation={nation} useSprite />
+                    {label}
+                    <X className="size-3.5 text-muted-foreground" aria-hidden="true" />
                   </button>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            )}
 
-            <div className="hidden xl:block h-5 w-px bg-border shrink-0" />
-
-            {/* Tank class geometric icons multi-select strip */}
             <div
-              role="group"
-              aria-label="Filter by vehicle class"
-              className="flex items-center gap-0.5 rounded-md border border-border/80 bg-background/55 dark:bg-input/20 p-0.5"
+              id="vehicle-filters"
+              className={`${filtersOpen ? "grid" : "hidden"} w-full gap-2 max-md:max-h-[min(45dvh,20rem)] max-md:overflow-y-auto max-md:overscroll-contain md:contents`}
             >
-              {WOT_CLASS_ORDER.map((type) => {
-                const active = selectedTypes.has(type);
-                const label = TYPE_LABELS[type] ?? type;
-                return (
-                  <button
-                    key={type}
-                    type="button"
-                    onClick={() => toggleType(type)}
-                    aria-pressed={active}
-                    title={label}
-                    className={`inline-flex h-7 w-7 items-center justify-center rounded-[4px] transition cursor-pointer ${
-                      active
-                        ? "bg-primary text-primary-foreground shadow-xs"
-                        : "text-muted-foreground hover:bg-accent hover:text-foreground"
-                    }`}
-                  >
-                    <TankClassIcon
-                      type={type}
-                      useSprite
-                      className="h-3.5 w-3.5"
-                    />
-                  </button>
-                );
-              })}
-            </div>
+              <div className="hidden xl:block h-5 w-px bg-border shrink-0" />
 
-            <div className="hidden xl:block h-5 w-px bg-border shrink-0" />
+              {/* Nation flag multi-select strip */}
+              <div
+                role="group"
+                aria-label="Filter by nation"
+                className="flex flex-wrap justify-center items-center gap-0.5 rounded-md border border-border/80 bg-background/55 dark:bg-input/20 p-0.5"
+              >
+                {WOT_NATION_ORDER.map((nation) => {
+                  const active = selectedNations.has(nation);
+                  const dimmed = selectedNations.size > 0 && !active;
+                  const label = NATION_LABELS[nation] ?? nation;
+                  return (
+                    <button
+                      key={nation}
+                      type="button"
+                      onClick={() => toggleNation(nation)}
+                      aria-pressed={active}
+                      aria-label={label}
+                      title={label}
+                      className={`inline-flex h-11 basis-[16%] sm:basis-auto sm:w-12 md:h-7 md:w-8 items-center justify-center rounded-[4px] transition cursor-pointer ${
+                        active
+                          ? "bg-accent ring-1 ring-foreground/45 shadow-xs"
+                          : "hover:bg-accent/70"
+                      } ${dimmed ? "opacity-35 hover:opacity-80" : "opacity-100"}`}
+                    >
+                      <NationFlag nation={nation} useSprite />
+                    </button>
+                  );
+                })}
+              </div>
 
-            {/* Roman numeral tier multi-select strip */}
-            <div
-              role="group"
-              aria-label="Filter by tier"
-              className="flex flex-wrap items-center gap-0.5 rounded-md border border-border/80 bg-background/55 dark:bg-input/20 p-0.5"
-            >
-              {availableTiers.map((tier) => {
-                const active = selectedTiers.has(tier);
-                const roman = TIER_ROMAN[tier] ?? String(tier);
-                return (
-                  <button
-                    key={tier}
-                    type="button"
-                    onClick={() => toggleTier(tier)}
-                    aria-pressed={active}
-                    title={`Tier ${roman} (${tier})`}
-                    className={`inline-flex h-7 min-w-[28px] items-center justify-center rounded-[4px] px-1.5 font-mono text-xs transition cursor-pointer ${
-                      active
-                        ? "bg-primary text-primary-foreground font-semibold shadow-xs"
-                        : "text-muted-foreground hover:bg-accent hover:text-foreground"
-                    }`}
-                  >
-                    {roman}
-                  </button>
-                );
-              })}
+              <div className="hidden xl:block h-5 w-px bg-border shrink-0" />
+
+              {/* Tank class geometric icons multi-select strip */}
+              <div
+                role="group"
+                aria-label="Filter by vehicle class"
+                className="grid grid-cols-5 md:flex items-center gap-0.5 rounded-md border border-border/80 bg-background/55 dark:bg-input/20 p-0.5"
+              >
+                {WOT_CLASS_ORDER.map((type) => {
+                  const active = selectedTypes.has(type);
+                  const label = TYPE_LABELS[type] ?? type;
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      onClick={() => toggleType(type)}
+                      aria-pressed={active}
+                      aria-label={label}
+                      title={label}
+                      className={`inline-flex h-11 md:h-7 md:w-7 items-center justify-center rounded-[4px] transition cursor-pointer ${
+                        active
+                          ? "bg-primary text-primary-foreground shadow-xs"
+                          : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                      }`}
+                    >
+                      <TankClassIcon
+                        type={type}
+                        useSprite
+                        className="h-5 w-5 md:h-3.5 md:w-3.5"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="hidden xl:block h-5 w-px bg-border shrink-0" />
+
+              {/* Roman numeral tier multi-select strip */}
+              <div
+                role="group"
+                aria-label="Filter by tier"
+                className="grid grid-cols-5 sm:flex items-center gap-0.5 rounded-md border border-border/80 bg-background/55 dark:bg-input/20 p-0.5"
+              >
+                {availableTiers.map((tier) => {
+                  const active = selectedTiers.has(tier);
+                  const roman = TIER_ROMAN[tier] ?? String(tier);
+                  return (
+                    <button
+                      key={tier}
+                      type="button"
+                      onClick={() => toggleTier(tier)}
+                      aria-pressed={active}
+                      title={`Tier ${roman} (${tier})`}
+                      className={`inline-flex h-11 sm:flex-1 md:flex-none md:h-7 min-w-[28px] items-center justify-center rounded-[4px] px-1.5 font-mono text-xs transition cursor-pointer ${
+                        active
+                          ? "bg-primary text-primary-foreground font-semibold shadow-xs"
+                          : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                      }`}
+                    >
+                      {roman}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
+        </CardContent>
 
+        <CardContent className="space-y-2.5 max-md:my-3 max-md:rounded-xl max-md:border max-md:bg-card max-md:p-3 max-md:shadow-xs md:px-4">
           {/* Row 2: Source Separation Tabs + Quick Status Toggles + Result Count + Reset + Sort */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-2.5">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 md:border-t md:border-border/70 md:pt-2.5">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-md:w-full">
               {/* Separated catalog source tabs: Shop vs Battle Pass vs Special Events */}
               <div
                 role="group"
+                ref={sourceBarRef}
                 aria-label="Filter by availability source"
-                className="inline-flex items-center gap-0.5 rounded-md border border-border/80 bg-background/55 dark:bg-input/20 p-0.5"
+                className="relative inline-flex max-w-full overflow-x-auto overscroll-x-contain items-center gap-1 rounded-full border border-border/80 bg-background/55 dark:bg-input/20 p-1 max-md:w-full max-md:[scrollbar-width:none] max-md:[mask-image:linear-gradient(to_right,transparent,black_var(--fade-left,0px),black_calc(100%_-_var(--fade-right,0px)),transparent)] md:gap-0.5 md:rounded-md md:p-0.5"
               >
                 {(
                   [
@@ -1633,13 +1762,14 @@ npm run check:offers`}
                   return (
                     <button
                       key={tab.key}
+                      ref={active ? activeSourceRef : undefined}
                       type="button"
                       onClick={() => {
                         setSourceFilter(tab.key);
                         setCurrentPage(1);
                       }}
                       aria-pressed={active}
-                      className={`inline-flex h-6 items-center rounded-[4px] px-2 text-xs font-medium transition cursor-pointer ${
+                      className={`inline-flex shrink-0 whitespace-nowrap h-9 items-center rounded-full px-3 md:h-6 md:rounded-[4px] md:px-2 text-xs font-medium transition cursor-pointer ${
                         active
                           ? tab.key === "battle_pass"
                             ? "bg-amber-600/15 text-amber-800 ring-1 ring-amber-700/30 dark:bg-amber-400/20 dark:text-amber-300 dark:ring-amber-400/35"
@@ -1657,7 +1787,7 @@ npm run check:offers`}
                 })}
               </div>
 
-              <div className="hidden sm:block h-4 w-px bg-border shrink-0" />
+              <div className="hidden md:block h-4 w-px bg-border shrink-0" />
 
               <button
                 type="button"
@@ -1666,7 +1796,7 @@ npm run check:offers`}
                   setCurrentPage(1);
                 }}
                 aria-pressed={onlyOnSale}
-                className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition cursor-pointer ${
+                className={`inline-flex h-9 md:h-7 items-center justify-center gap-1.5 rounded-md border px-2 md:px-2.5 max-md:grow text-xs font-medium transition cursor-pointer ${
                   onlyOnSale
                     ? "border-emerald-700/35 bg-emerald-700/12 text-emerald-800 dark:border-emerald-400/40 dark:bg-emerald-400/15 dark:text-emerald-300"
                     : "border-border bg-background/55 text-muted-foreground hover:bg-accent hover:text-foreground dark:bg-input/20"
@@ -1694,7 +1824,7 @@ npm run check:offers`}
                   setCurrentPage(1);
                 }}
                 aria-pressed={onlyWithHistory}
-                className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition cursor-pointer ${
+                className={`inline-flex h-9 md:h-7 items-center justify-center gap-1.5 rounded-md border px-2 md:px-2.5 max-md:grow text-xs font-medium transition cursor-pointer ${
                   onlyWithHistory
                     ? "border-primary bg-primary text-primary-foreground"
                     : "border-border bg-background/55 text-muted-foreground hover:bg-accent hover:text-foreground dark:bg-input/20"
@@ -1712,7 +1842,7 @@ npm run check:offers`}
                     setCurrentPage(1);
                   }}
                   aria-pressed={onlySubscribed}
-                  className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition cursor-pointer ${
+                  className={`inline-flex h-9 md:h-7 items-center justify-center gap-1.5 rounded-md border px-2 md:px-2.5 max-md:grow text-xs font-medium transition cursor-pointer ${
                     onlySubscribed
                       ? "border-primary bg-primary text-primary-foreground"
                       : "border-border bg-background/55 text-muted-foreground hover:bg-accent hover:text-foreground dark:bg-input/20"
@@ -1724,9 +1854,9 @@ npm run check:offers`}
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground max-md:w-full max-md:flex-nowrap max-md:gap-1.5">
               <span className="tabular-nums">
-                Showing{" "}
+                <span className="max-md:sr-only">Showing </span>
                 <strong className="text-foreground">
                   {filteredTanks.length}
                 </strong>
@@ -1739,10 +1869,12 @@ npm run check:offers`}
                 size="sm"
                 onClick={resetAllFilters}
                 disabled={!hasActiveFilters}
-                className="h-7 px-2.5 text-xs gap-1.5"
+                aria-label="Reset filters"
+                title="Reset filters"
+                className="size-9 md:h-7 md:w-auto md:px-2.5 text-xs gap-1.5"
               >
                 <RotateCcw className="h-3 w-3" />
-                Reset
+                <span className="hidden md:inline">Reset</span>
               </Button>
 
               <Select
@@ -1754,7 +1886,10 @@ npm run check:offers`}
                   setCurrentPage(1);
                 }}
               >
-                <SelectTrigger className="h-7 w-[200px] text-xs">
+                <SelectTrigger
+                  aria-label="Sort vehicles"
+                  className="h-9 min-w-0 flex-1 px-2 text-xs md:h-7 md:w-[200px] md:flex-none md:px-3"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -1789,9 +1924,9 @@ npm run check:offers`}
           {totalPages > 1 && (
             <nav
               aria-label="Top catalog pagination"
-              className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5"
+              className="flex flex-wrap items-center justify-center md:justify-between gap-2 border-t border-border/70 pt-2.5"
             >
-              <span className="text-xs text-muted-foreground tabular-nums">
+              <span className="hidden md:inline text-xs text-muted-foreground tabular-nums">
                 Page{" "}
                 <strong className="text-foreground">{safePage}</strong> of{" "}
                 <strong className="text-foreground">{totalPages}</strong>{" "}
@@ -1808,7 +1943,7 @@ npm run check:offers`}
       </Card>
 
       {/* Anchor for smooth scroll when switching pages */}
-      <div ref={catalogTopRef} className="space-y-4 scroll-mt-20">
+      <div ref={catalogTopRef} className="space-y-4 max-md:scroll-mt-[var(--catalog-offset,10rem)] md:scroll-mt-20">
         {/* Mobile card list (< md) — zero horizontal scrolling on phones */}
         <div className="space-y-2.5 md:hidden">
           {paginatedTanks.length === 0 ? (
@@ -1977,9 +2112,9 @@ npm run check:offers`}
         {totalPages > 1 && (
           <nav
             aria-label="Bottom catalog pagination"
-            className="flex flex-wrap items-center justify-between gap-3 pt-1"
+            className="flex flex-wrap items-center justify-center md:justify-between gap-3 pt-1"
           >
-            <span className="text-xs text-muted-foreground tabular-nums">
+            <span className="hidden md:inline text-xs text-muted-foreground tabular-nums">
               Showing{" "}
               <strong className="text-foreground">
                 {(safePage - 1) * PAGE_SIZE + 1}–

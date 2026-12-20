@@ -455,7 +455,7 @@ export const TankMobileCard = memo(function TankMobileCard({
           <div className="min-w-0 space-y-1">
             <Link
               href={`/tank/${tank.slug}`}
-              className="block truncate font-semibold text-sm leading-tight text-foreground hover:underline underline-offset-4"
+              className="block [overflow-wrap:anywhere] font-semibold text-sm leading-tight text-foreground hover:underline underline-offset-4"
             >
               {tank.name}
             </Link>
@@ -564,7 +564,7 @@ export const TankMobileCard = memo(function TankMobileCard({
               <div className="text-xs font-semibold text-foreground mt-0.5">
                 {acquisition.costLabel}
               </div>
-              <div className="truncate text-[11px] text-muted-foreground">
+              <div className="[overflow-wrap:anywhere] text-[11px] text-muted-foreground">
                 {acquisition.locationLabel}
               </div>
             </>
@@ -572,7 +572,7 @@ export const TankMobileCard = memo(function TankMobileCard({
             <>
               {price.primary ? (
                 <div className="mt-0.5 flex items-baseline justify-end gap-1">
-                  <span className="truncate text-sm font-bold tabular-nums text-foreground">
+                  <span className="min-w-0 [overflow-wrap:anywhere] text-sm font-bold tabular-nums text-foreground">
                     {price.primary}
                   </span>
                   {price.unit && (
@@ -584,7 +584,7 @@ export const TankMobileCard = memo(function TankMobileCard({
               ) : (
                 <div className="text-xs text-muted-foreground mt-0.5">—</div>
               )}
-              <div className="truncate text-[11px] text-muted-foreground">
+              <div className="[overflow-wrap:anywhere] text-[11px] text-muted-foreground">
                 {price.sublabel}
               </div>
             </>
@@ -593,7 +593,7 @@ export const TankMobileCard = memo(function TankMobileCard({
       </div>
 
       {/* Bottom row: Watchers + Actions */}
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         {alertsDisabled ? (
           <span
             className="text-[11px] text-muted-foreground"
@@ -615,9 +615,9 @@ export const TankMobileCard = memo(function TankMobileCard({
           </span>
         )}
 
-        <div className="flex items-center gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
           {safeOfferUrl && !alertsDisabled && (
-            <Button variant="ghost" size="sm" className="h-8 px-2" asChild>
+            <Button variant="ghost" size="sm" className="size-10 p-0" asChild>
               <a
                 href={safeOfferUrl}
                 target="_blank"
@@ -632,7 +632,7 @@ export const TankMobileCard = memo(function TankMobileCard({
             type="button"
             variant="outline"
             size="sm"
-            className="h-8 px-2.5 text-xs"
+            className="h-10 gap-1 has-[>svg]:px-2 text-xs"
             onClick={() => onOpenHistory(tank)}
           >
             {alertsDisabled ? (
@@ -653,7 +653,7 @@ export const TankMobileCard = memo(function TankMobileCard({
               variant="outline"
               size="sm"
               disabled
-              className="h-8 px-2.5 text-xs"
+              className="h-10 gap-1 has-[>svg]:px-2 text-xs"
               title={acquisition?.disabledReason}
             >
               <BellOff className="h-3.5 w-3.5" />
@@ -665,7 +665,7 @@ export const TankMobileCard = memo(function TankMobileCard({
               variant="secondary"
               size="sm"
               disabled
-              className="h-8 px-2.5 text-xs"
+              className="h-10 gap-1 has-[>svg]:px-2 text-xs"
             >
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               Saving...
@@ -675,7 +675,7 @@ export const TankMobileCard = memo(function TankMobileCard({
               type="button"
               variant="secondary"
               size="sm"
-              className={`h-8 px-2.5 text-xs ${
+              className={`h-10 gap-1 has-[>svg]:px-2 text-xs ${
                 justActivated
                   ? "border border-emerald-600/40 bg-emerald-600/15 text-emerald-800 dark:text-emerald-300 animate-pop-in"
                   : ""
@@ -690,7 +690,7 @@ export const TankMobileCard = memo(function TankMobileCard({
               type="button"
               variant="outline"
               size="sm"
-              className="h-8 px-2.5 text-xs"
+              className="h-10 gap-1 has-[>svg]:px-2 text-xs"
               onClick={() => onOpenSubscribe(tank)}
             >
               <Clock className="h-3.5 w-3.5" />
@@ -700,7 +700,7 @@ export const TankMobileCard = memo(function TankMobileCard({
             <Button
               type="button"
               size="sm"
-              className="h-8 px-2.5 text-xs"
+              className="h-10 gap-1 has-[>svg]:px-2 text-xs"
               onClick={() => onOpenSubscribe(tank)}
             >
               <Bell className="h-3.5 w-3.5" />

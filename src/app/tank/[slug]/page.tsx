@@ -373,7 +373,7 @@ export default async function TankDetailPage({
   const safeLatestUrl = sanitizeHttpUrl(latestSale?.sourceUrl);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 md:space-y-6 max-md:[overflow-wrap:anywhere]">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
@@ -386,7 +386,7 @@ export default async function TankDetailPage({
         aria-label="Breadcrumb"
         className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
       >
-        <div className="flex items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <Link href="/" className="hover:text-foreground transition">
             Catalog
           </Link>
@@ -405,8 +405,8 @@ export default async function TankDetailPage({
       </nav>
 
       {/* Hero header */}
-      <section className="flex flex-col gap-5 rounded-xl border bg-card p-6 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-start gap-4">
+      <section className="flex flex-col gap-4 rounded-xl border bg-card p-4 md:gap-5 md:p-6 md:flex-row md:items-center md:justify-between">
+        <div className="flex min-w-0 flex-col items-start gap-3 md:flex-row md:gap-4">
           {tank.bigIcon ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -417,7 +417,7 @@ export default async function TankDetailPage({
               className="h-16 w-28 shrink-0 rounded-lg border border-border/80 bg-muted/75 dark:bg-muted/50 object-contain p-1"
             />
           ) : null}
-          <div className="space-y-2">
+          <div className="min-w-0 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="secondary" className="font-mono">
                 Tier {tierRoman}
@@ -463,7 +463,7 @@ export default async function TankDetailPage({
         </div>
 
         {safeLatestUrl && isOnSaleNow && !alertsDisabled && (
-          <Button asChild className="shrink-0">
+          <Button asChild className="shrink-0 max-md:h-11">
             <a
               href={safeLatestUrl}
               target="_blank"
@@ -509,7 +509,7 @@ export default async function TankDetailPage({
                   ? "Last Recorded Price"
                   : "Base Encyclopedia Value"}
             </CardDescription>
-            <CardTitle className="text-xl tabular-nums flex items-baseline gap-1.5">
+            <CardTitle className="text-xl tabular-nums flex flex-wrap items-baseline gap-1.5">
               <span>
                 {acquisition ? acquisition.costLabel : latestPrice.primary}
               </span>
@@ -616,8 +616,8 @@ export default async function TankDetailPage({
             </div>
           ) : (
             <div className="rounded-lg border overflow-hidden">
-              <Table>
-                <TableHeader>
+              <Table className="max-md:block">
+                <TableHeader className="max-md:sr-only">
                   <TableRow>
                     <TableHead>Start Date</TableHead>
                     <TableHead>End Date</TableHead>
@@ -626,7 +626,7 @@ export default async function TankDetailPage({
                     <TableHead>Announcement</TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody>
+                <TableBody className="max-md:block">
                   {sales.map((sale) => {
                     const price = formatPriceText({
                       priceAmount: sale.priceAmount,
@@ -636,26 +636,31 @@ export default async function TankDetailPage({
                     });
                     const safeUrl = sanitizeHttpUrl(sale.sourceUrl);
                     return (
-                      <TableRow key={sale.id}>
+                      <TableRow
+                        key={sale.id}
+                        className="max-md:grid max-md:grid-cols-2 max-md:gap-2 max-md:p-3 max-md:[&>td]:p-0 max-md:[&>td]:whitespace-normal"
+                      >
                         <TableCell className="whitespace-nowrap">
+                          <span className="block text-xs text-muted-foreground md:hidden">Start</span>
                           <span className="inline-flex items-center gap-1.5 font-medium">
-                            <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
+                            <Calendar className="hidden md:block h-3.5 w-3.5 text-muted-foreground" />
                             {formatDateLong(sale.startsAt)}
                           </span>
                         </TableCell>
-                        <TableCell className="whitespace-nowrap text-muted-foreground">
+                        <TableCell className="whitespace-nowrap text-muted-foreground max-md:text-right">
+                          <span className="block text-xs md:hidden">End</span>
                           {sale.endsAt ? formatDateLong(sale.endsAt) : "—"}
                         </TableCell>
                         <TableCell>
-                          <Badge variant="secondary">
+                          <Badge variant="secondary" className="max-md:whitespace-normal">
                             {formatChannel(sale.channel)}
                           </Badge>
                         </TableCell>
-                        <TableCell className="whitespace-nowrap font-semibold tabular-nums">
+                        <TableCell className="whitespace-nowrap font-semibold tabular-nums max-md:text-right">
                           {price.primary}
                           {price.unit ? ` ${price.unit}` : ""}
                         </TableCell>
-                        <TableCell className="whitespace-normal max-w-xs">
+                        <TableCell className="whitespace-normal max-w-xs max-md:col-span-2 max-md:max-w-none">
                           <div className="space-y-0.5">
                             {safeUrl ? (
                               <a

@@ -96,8 +96,8 @@ export default function RootLayout({
           disableTransitionOnChange
         >
           <header className="sticky top-0 z-30 border-b bg-card/90 backdrop-blur-md shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:bg-background/85 dark:shadow-none">
-            <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
-              <Link href="/" className="flex items-center gap-2.5 group">
+            <div className="mx-auto flex max-w-7xl items-center justify-between px-3 py-2 sm:px-6 sm:py-3">
+              <Link href="/" className="flex items-center gap-1.5 sm:gap-2.5 group">
                 <span className="flex h-9 w-9 items-center justify-center rounded-lg border bg-secondary text-foreground transition group-hover:bg-accent p-1">
                   <BrandLogo className="h-6 w-6" />
                 </span>
@@ -105,13 +105,13 @@ export default function RootLayout({
                   <span className="block text-sm font-semibold tracking-tight text-foreground sm:text-base">
                     WoTAlerts
                   </span>
-                  <span className="block text-[11px] text-muted-foreground">
+                  <span className="hidden sm:block text-[11px] text-muted-foreground">
                     WoT EU Tank Sales &amp; Alerts
                   </span>
                 </div>
               </Link>
 
-              <nav className="flex items-center gap-1.5 sm:gap-2">
+              <nav className="flex items-center gap-0 sm:gap-2 max-sm:[&>a]:px-2 max-sm:[&>button:first-of-type]:px-2">
                 <Button variant="ghost" size="sm" asChild>
                   <Link href="/">Catalog</Link>
                 </Button>
@@ -121,7 +121,7 @@ export default function RootLayout({
             </div>
           </header>
 
-          <main className="flex-1 mx-auto w-full max-w-7xl px-4 py-8 sm:px-6">
+          <main className="flex-1 mx-auto w-full max-w-7xl px-4 py-4 sm:px-6 md:py-8">
             {children}
           </main>
 
