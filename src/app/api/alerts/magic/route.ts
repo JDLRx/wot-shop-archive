@@ -1,12 +1,11 @@
 import { and, eq } from "drizzle-orm";
-import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { getDb, isDatabaseConfigured, subscriptions } from "@/db";
 import {
   getSubscribedCookieOptions,
   serializeSubscribedCookie,
 } from "@/lib/cookies";
-import { CATALOG_CACHE_TAG, syncTankWatchersCount } from "@/lib/queries";
+import { syncTankWatchersCount } from "@/lib/queries";
 import { isAutomatedEmailLinkScanner } from "@/lib/security";
 import {
   createAlertSessionToken,
@@ -64,9 +63,6 @@ export async function GET(request: Request) {
 
     const uniqueTankIds = Array.from(new Set(existing.map((r) => r.tankId)));
     await Promise.all(uniqueTankIds.map((id) => syncTankWatchersCount(id)));
-    if (uniqueTankIds.length > 0) {
-      revalidateTag(CATALOG_CACHE_TAG);
-    }
 
     const target = new URL("/", url.origin);
     target.searchParams.set("notice", "unsubscribed_all");
@@ -130,9 +126,6 @@ export async function POST(request: Request) {
   await db.delete(subscriptions).where(eq(subscriptions.email, email));
   const uniqueTankIds = Array.from(new Set(existing.map((r) => r.tankId)));
   await Promise.all(uniqueTankIds.map((id) => syncTankWatchersCount(id)));
-  if (uniqueTankIds.length > 0) {
-    revalidateTag(CATALOG_CACHE_TAG);
-  }
 
   return NextResponse.json({ ok: true, removedCount: uniqueTankIds.length });
 }

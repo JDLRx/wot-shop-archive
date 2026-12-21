@@ -1,10 +1,9 @@
 import crypto from "crypto";
 import { and, eq } from "drizzle-orm";
-import { revalidateTag } from "next/cache";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { getDb, isDatabaseConfigured, subscriptions, tanks } from "@/db";
-import { CATALOG_CACHE_TAG, syncTankWatchersCount } from "@/lib/queries";
+import { syncTankWatchersCount } from "@/lib/queries";
 import { isAutomatedEmailLinkScanner } from "@/lib/security";
 import {
   getSubscribedCookieOptions,
@@ -101,7 +100,6 @@ export async function GET(request: Request) {
   for (const confirmedTankId of confirmedTankIds) {
     await syncTankWatchersCount(confirmedTankId);
   }
-  revalidateTag(CATALOG_CACHE_TAG);
 
   // Merge existing cookie + all verified tanks for this email so the UI reflects every active alert
   const cookieStore = await cookies();

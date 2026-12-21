@@ -1,9 +1,8 @@
 import { eq } from "drizzle-orm";
-import { revalidateTag } from "next/cache";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { getDb, isDatabaseConfigured, subscriptions, tanks } from "@/db";
-import { CATALOG_CACHE_TAG, syncTankWatchersCount } from "@/lib/queries";
+import { syncTankWatchersCount } from "@/lib/queries";
 import { isAutomatedEmailLinkScanner } from "@/lib/security";
 import {
   getSubscribedCookieOptions,
@@ -59,7 +58,6 @@ export async function GET(request: Request) {
 
   await db.delete(subscriptions).where(eq(subscriptions.id, row.sub.id));
   await syncTankWatchersCount(row.sub.tankId);
-  revalidateTag(CATALOG_CACHE_TAG);
 
   // Remove this tank from the user's browser cookie so the button reverts to "Notify Me"
   const cookieStore = await cookies();
@@ -98,7 +96,6 @@ export async function POST(request: Request) {
   if (sub) {
     await db.delete(subscriptions).where(eq(subscriptions.id, sub.id));
     await syncTankWatchersCount(sub.tankId);
-    revalidateTag(CATALOG_CACHE_TAG);
   }
 
   return NextResponse.json({ ok: true });

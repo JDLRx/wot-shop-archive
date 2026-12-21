@@ -368,7 +368,7 @@ const getCachedTanksWithSales = unstable_cache(
   fetchTanksWithSalesUncached,
   ["tanks-with-sales"],
   {
-    revalidate: 300,
+    revalidate: 7200,
     tags: [CATALOG_CACHE_TAG],
   }
 );
@@ -443,7 +443,7 @@ const getCachedTankDetail = unstable_cache(
   fetchTankDetailUncached,
   ["tank-detail"],
   {
-    revalidate: 300,
+    revalidate: 7200,
     tags: [CATALOG_CACHE_TAG],
   }
 );
@@ -523,7 +523,7 @@ const getCachedPremiumTankIndex = unstable_cache(
   fetchPremiumTankIndexUncached,
   ["premium-tank-index"],
   {
-    revalidate: 300,
+    revalidate: 7200,
     tags: [CATALOG_CACHE_TAG],
   }
 );
@@ -695,7 +695,7 @@ const getCachedTankBySlug = unstable_cache(
   fetchTankBySlugUncached,
   ["tank-by-slug"],
   {
-    revalidate: 300,
+    revalidate: 7200,
     tags: [CATALOG_CACHE_TAG],
   }
 );

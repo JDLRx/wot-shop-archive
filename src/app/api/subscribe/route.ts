@@ -1,6 +1,5 @@
 import crypto from "crypto";
 import { and, count, eq } from "drizzle-orm";
-import { revalidateTag } from "next/cache";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -13,7 +12,7 @@ import {
 } from "@/lib/cookies";
 import { isEmailConfigured, sendVerificationEmail } from "@/lib/email";
 import { getTankAcquisitionInfo, isUnachievableTank } from "@/lib/normalize";
-import { CATALOG_CACHE_TAG, syncTankWatchersCount } from "@/lib/queries";
+import { syncTankWatchersCount } from "@/lib/queries";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
   canonicalizeEmailForRateLimit,
@@ -168,7 +167,6 @@ export async function POST(request: Request) {
     }
 
     const watchersCount = await syncTankWatchersCount(tankId);
-    revalidateTag(CATALOG_CACHE_TAG);
 
     const existingIds = parseSubscribedCookie(
       cookieStore.get(SUBSCRIBED_COOKIE_NAME)?.value

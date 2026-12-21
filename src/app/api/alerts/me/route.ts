@@ -1,5 +1,4 @@
 import { and, desc, eq } from "drizzle-orm";
-import { revalidateTag } from "next/cache";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -9,7 +8,7 @@ import {
   serializeSubscribedCookie,
 } from "@/lib/cookies";
 import { slugifyTankName } from "@/lib/normalize";
-import { CATALOG_CACHE_TAG, syncTankWatchersCount } from "@/lib/queries";
+import { syncTankWatchersCount } from "@/lib/queries";
 import {
   ALERT_SESSION_COOKIE_NAME,
   getAlertSessionCookieOptions,
@@ -168,9 +167,6 @@ export async function DELETE(request: Request) {
 
     const uniqueTankIds = Array.from(new Set(existing.map((r) => r.tankId)));
     await Promise.all(uniqueTankIds.map((id) => syncTankWatchersCount(id)));
-    if (uniqueTankIds.length > 0) {
-      revalidateTag(CATALOG_CACHE_TAG);
-    }
 
     const response = NextResponse.json({
       ok: true,
@@ -192,7 +188,6 @@ export async function DELETE(request: Request) {
     );
 
   const watchersCount = await syncTankWatchersCount(tankId);
-  revalidateTag(CATALOG_CACHE_TAG);
 
   const remaining = await db
     .select({ tankId: subscriptions.tankId })

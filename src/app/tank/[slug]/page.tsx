@@ -42,8 +42,8 @@ import {
 } from "@/lib/normalize";
 import { getTankBySlug, getTopTankSlugs } from "@/lib/queries";
 
-// Cache each tank page on Vercel Edge CDN for 5 minutes (ISR)
-export const revalidate = 300;
+// Cache each tank page on Vercel Edge CDN for 2 hours (ISR)
+export const revalidate = 7200;
 // Pre-render the 50 most active/recent tanks at build time; render all other slugs on-demand via ISR
 export const dynamicParams = true;
 
