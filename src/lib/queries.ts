@@ -12,6 +12,7 @@ import {
 } from "@/db";
 import {
   buildTankSlugMap,
+  getSaleWindowState,
   isUnachievableTank,
   resolveSaleChannel,
   slugifyTankName,
@@ -120,9 +121,7 @@ function isSaleActiveNow(
   endsAt: Date | null,
   nowMs: number
 ): boolean {
-  const start = startsAt.getTime();
-  const end = endsAt ? endsAt.getTime() : start + 7 * 24 * 60 * 60 * 1000;
-  return start <= nowMs && nowMs <= end;
+  return getSaleWindowState({ startsAt, endsAt }, new Date(nowMs)) === "active";
 }
 
 function serializeSale(s: {
@@ -229,7 +228,15 @@ async function fetchTanksWithSalesUncached(includeTechTree: boolean): Promise<{
         source_url,
         source_title
       FROM sales
-      ORDER BY tank_id, starts_at DESC, id DESC
+      ORDER BY
+        tank_id,
+        CASE
+          WHEN starts_at <= NOW() AND NOW() <= COALESCE(ends_at, starts_at + interval '7 days') THEN 0
+          WHEN starts_at <= NOW() THEN 1
+          ELSE 2
+        END ASC,
+        starts_at DESC,
+        id DESC
     )
     SELECT
       l.id,

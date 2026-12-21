@@ -9,19 +9,60 @@ import {
   tanks,
 } from "@/db";
 import { verifyOffersWithAi } from "@/lib/ai-verifier";
-import { dispatchSaleNotifications } from "@/lib/notifications";
+import {
+  dispatchPendingSaleNotifications,
+  type DispatchSummary,
+} from "@/lib/notifications";
 import {
   fetchArticleHtmlWithMeta,
   fetchWotEuRss,
   isCandidateOfferArticle,
   matchCandidateTanks,
   parseOfferArticleHtml,
+  type RssArticleItem,
 } from "@/lib/rss-parser";
+
+export const MAX_ARTICLE_FETCH_ATTEMPTS = 4;
+const RETRYABLE_STATUSES = ["retry_1", "retry_2", "retry_3"] as const;
+
+export function getRetryAttemptNumber(status: string): number {
+  const match = /^retry_(\d+)$/.exec(status);
+  return match ? Number(match[1]) : 0;
+}
+
+/** Bounded exponential backoff: 1h after attempt 1, 2h after attempt 2, 4h after attempt 3. */
+export function getRetryBackoffMs(attempt: number): number {
+  const clamped = Math.max(1, Math.min(attempt, MAX_ARTICLE_FETCH_ATTEMPTS - 1));
+  return Math.pow(2, clamped - 1) * 60 * 60 * 1000;
+}
+
+export function isRetryDue(
+  status: string,
+  processedAt: Date,
+  now = new Date()
+): boolean {
+  const attempt = getRetryAttemptNumber(status);
+  if (attempt < 1 || attempt >= MAX_ARTICLE_FETCH_ATTEMPTS) return false;
+  return now.getTime() - processedAt.getTime() >= getRetryBackoffMs(attempt);
+}
+
+export function getNextRetryStatus(previousAttempts: number): string {
+  const nextAttempt = previousAttempts + 1;
+  return nextAttempt >= MAX_ARTICLE_FETCH_ATTEMPTS
+    ? "error_exhausted"
+    : `retry_${nextAttempt}`;
+}
 
 export interface ScannedArticleReport {
   url: string;
   title: string;
-  action: "skipped_non_offer" | "skipped_stub" | "processed" | "error";
+  action:
+    | "skipped_non_offer"
+    | "retry_scheduled"
+    | "retry_exhausted"
+    | "processed"
+    | "error";
+  attempt?: number;
   httpStatus?: number;
   finalUrl?: string;
   htmlLen?: number;
@@ -39,7 +80,10 @@ export interface ScannedArticleReport {
 export interface CheckOffersRunReport {
   rssCount: number;
   unprocessedCount: number;
+  dueRetryCount: number;
+  exhaustedRetries: number;
   totalNewSales: number;
+  pendingNotificationRuns: DispatchSummary[];
   scanned: ScannedArticleReport[];
 }
 
@@ -59,56 +103,171 @@ async function pruneStaleRecords(db: ReturnType<typeof getDb>) {
   ]);
 }
 
+async function recordRetryableFailure(
+  db: ReturnType<typeof getDb>,
+  item: { link: string; title: string; pubDate: Date | null },
+  previousAttempts: number,
+  reason: string,
+  now: Date
+): Promise<{ status: string; attempt: number; exhausted: boolean }> {
+  const nextStatus = getNextRetryStatus(previousAttempts);
+  const attempt = previousAttempts + 1;
+  const exhausted = nextStatus === "error_exhausted";
+  const summary = `[attempt ${attempt}/${MAX_ARTICLE_FETCH_ATTEMPTS}] ${reason}`.slice(
+    0,
+    280
+  );
+
+  await db
+    .insert(processedArticles)
+    .values({
+      url: item.link,
+      title: item.title,
+      publishedAt: item.pubDate,
+      status: nextStatus,
+      matchedTankCount: 0,
+      extractor: "retry",
+      rawSummary: summary,
+      processedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: processedArticles.url,
+      set: {
+        status: nextStatus,
+        rawSummary: summary,
+        processedAt: now,
+      },
+    });
+
+  return { status: nextStatus, attempt, exhausted };
+}
+
 export async function runCheckOffers(options?: {
   dryRun?: boolean;
   forceAll?: boolean;
+  now?: Date;
 }): Promise<CheckOffersRunReport> {
   const dryRun = options?.dryRun ?? false;
   const forceAll = options?.forceAll ?? false;
+  const now = options?.now ?? new Date();
 
   console.log("Fetching WoT EU News RSS feed...");
-  const rssItems = await fetchWotEuRss();
-  console.log(`Found ${rssItems.length} RSS articles.`);
+  let rssItems: RssArticleItem[] = [];
+  let rssFetchError: string | null = null;
+  try {
+    rssItems = await fetchWotEuRss();
+    console.log(`Found ${rssItems.length} RSS articles.`);
+  } catch (err) {
+    rssFetchError = err instanceof Error ? err.message : String(err);
+    console.error("RSS fetch failed; continuing with due retries and pending alerts:", rssFetchError);
+  }
 
   const db = dryRun && !process.env.DATABASE_URL ? null : getDb();
 
-  const processedSet = new Set<string>();
-  if (db && !forceAll && rssItems.length > 0) {
-    const urls = rssItems.map((i) => i.link);
-    const existing = await db
-      .select({ url: processedArticles.url })
-      .from(processedArticles)
-      .where(inArray(processedArticles.url, urls));
-    for (const row of existing) {
-      processedSet.add(row.url);
+  // Build work queue: new RSS articles + due retries (even after leaving the RSS feed)
+  const existingStatusByUrl = new Map<
+    string,
+    { status: string; processedAt: Date; title: string; publishedAt: Date | null }
+  >();
+  const dueRetryItems: Array<{
+    item: RssArticleItem;
+    previousAttempts: number;
+  }> = [];
+
+  if (db) {
+    const rssUrls = rssItems.map((i) => i.link);
+    const [existingForRss, pendingRetryRows] = await Promise.all([
+      rssUrls.length > 0 && !forceAll
+        ? db
+            .select({
+              url: processedArticles.url,
+              status: processedArticles.status,
+              processedAt: processedArticles.processedAt,
+              title: processedArticles.title,
+              publishedAt: processedArticles.publishedAt,
+            })
+            .from(processedArticles)
+            .where(inArray(processedArticles.url, rssUrls))
+        : Promise.resolve([]),
+      db
+        .select({
+          url: processedArticles.url,
+          status: processedArticles.status,
+          processedAt: processedArticles.processedAt,
+          title: processedArticles.title,
+          publishedAt: processedArticles.publishedAt,
+        })
+        .from(processedArticles)
+        .where(inArray(processedArticles.status, [...RETRYABLE_STATUSES])),
+    ]);
+
+    for (const row of existingForRss) {
+      existingStatusByUrl.set(row.url, row);
+    }
+
+    const rssByUrl = new Map(rssItems.map((i) => [i.link, i]));
+    for (const row of pendingRetryRows) {
+      existingStatusByUrl.set(row.url, row);
+      if (forceAll || isRetryDue(row.status, row.processedAt, now)) {
+        const rssMatch = rssByUrl.get(row.url);
+        dueRetryItems.push({
+          item: rssMatch ?? {
+            title: row.title,
+            link: row.url,
+            pubDate: row.publishedAt,
+            categories: [],
+            description: "",
+          },
+          previousAttempts: getRetryAttemptNumber(row.status),
+        });
+      }
     }
   }
 
-  const unprocessed = rssItems.filter((item) => !processedSet.has(item.link));
-  console.log(`${unprocessed.length} unprocessed article(s) to evaluate.`);
+  const queuedUrls = new Set(dueRetryItems.map((r) => r.item.link));
+  const newRssWork: Array<{ item: RssArticleItem; previousAttempts: number }> = [];
+  for (const item of rssItems) {
+    if (queuedUrls.has(item.link)) continue;
+    if (!forceAll && existingStatusByUrl.has(item.link)) continue;
+    newRssWork.push({ item, previousAttempts: 0 });
+  }
+
+  const workQueue = [...dueRetryItems, ...newRssWork];
+  console.log(
+    `${newRssWork.length} new article(s) and ${dueRetryItems.length} due retry(s) to evaluate.`
+  );
 
   const report: CheckOffersRunReport = {
     rssCount: rssItems.length,
-    unprocessedCount: unprocessed.length,
+    unprocessedCount: newRssWork.length,
+    dueRetryCount: dueRetryItems.length,
+    exhaustedRetries: 0,
     totalNewSales: 0,
+    pendingNotificationRuns: [],
     scanned: [],
   };
 
-  if (unprocessed.length === 0) {
+  if (workQueue.length === 0) {
     if (db && !dryRun) {
+      // Always process pending/failed sale notifications even when RSS has no new articles
+      report.pendingNotificationRuns = await dispatchPendingSaleNotifications(now);
       await Promise.all([
         db
           .insert(syncStatus)
           .values({
             key: "offers_check",
-            lastRunAt: new Date(),
-            summary: "Checked RSS feed; no new articles.",
+            lastRunAt: now,
+            summary: rssFetchError
+              ? `RSS unavailable (${rssFetchError.slice(0, 100)}); processed ${report.pendingNotificationRuns.length} pending notification(s).`
+              : "Checked RSS feed; no new articles.",
           })
           .onConflictDoUpdate({
             target: syncStatus.key,
             set: {
-              lastRunAt: new Date(),
-              summary: "Checked RSS feed; no new articles.",
+              lastRunAt: now,
+              summary: rssFetchError
+                ? `RSS unavailable (${rssFetchError.slice(0, 100)}); processed ${report.pendingNotificationRuns.length} pending notification(s).`
+                : "Checked RSS feed; no new articles.",
             },
           }),
         pruneStaleRecords(db),
@@ -122,7 +281,7 @@ export async function runCheckOffers(options?: {
     console.log(
       "--dry-run without DATABASE_URL: showing candidate offer articles only."
     );
-    for (const item of unprocessed) {
+    for (const { item } of workQueue) {
       const candidate = isCandidateOfferArticle(item);
       console.log(
         `  [${candidate ? "CHECK" : "SKIP "}] ${item.title} (${item.link})`
@@ -145,8 +304,8 @@ export async function runCheckOffers(options?: {
 
   const tankById = new Map(masterTanks.map((t) => [t.tankId, t]));
 
-  for (const item of unprocessed) {
-    if (!isCandidateOfferArticle(item)) {
+  for (const { item, previousAttempts } of workQueue) {
+    if (previousAttempts === 0 && !isCandidateOfferArticle(item)) {
       console.log(`[SKIP] Non-offer article: ${item.title}`);
       if (!dryRun) {
         await db
@@ -159,6 +318,7 @@ export async function runCheckOffers(options?: {
             matchedTankCount: 0,
             extractor: "skipped",
             rawSummary: "Filtered out by RSS offer keywords.",
+            processedAt: now,
           })
           .onConflictDoNothing();
       }
@@ -170,7 +330,9 @@ export async function runCheckOffers(options?: {
       continue;
     }
 
-    console.log(`[SCAN] ${item.title} -> ${item.link}`);
+    console.log(
+      `[SCAN${previousAttempts > 0 ? ` retry #${previousAttempts + 1}` : ""}] ${item.title} -> ${item.link}`
+    );
     try {
       const { html, status, finalUrl } = await fetchArticleHtmlWithMeta(
         item.link
@@ -182,16 +344,32 @@ export async function runCheckOffers(options?: {
       );
 
       // Guard against bot-challenge / GeoIP / empty stub pages returning HTTP 200
-      // so we never permanently blacklist a real offer in processed_articles.
       if (parsed.cleanBodyText.length < 500 && candidates.length === 0) {
         const stubBodyPreview = parsed.cleanBodyText.slice(0, 350);
         console.warn(
-          `  -> [WARN] Suspiciously short/stub article body (${parsed.cleanBodyText.length} chars); skipping processed_articles so next run retries. Body: ${stubBodyPreview}`
+          `  -> [WARN] Suspiciously short/stub article body (${parsed.cleanBodyText.length} chars); scheduling bounded retry.`
         );
+        let action: "retry_scheduled" | "retry_exhausted" = "retry_scheduled";
+        let attempt = previousAttempts + 1;
+        if (!dryRun) {
+          const retryRes = await recordRetryableFailure(
+            db,
+            item,
+            previousAttempts,
+            `Stub/empty HTML body (${parsed.cleanBodyText.length} chars)`,
+            now
+          );
+          attempt = retryRes.attempt;
+          if (retryRes.exhausted) {
+            action = "retry_exhausted";
+            report.exhaustedRetries++;
+          }
+        }
         report.scanned.push({
           url: item.link,
           title: item.title,
-          action: "skipped_stub",
+          action,
+          attempt,
           httpStatus: status,
           finalUrl,
           htmlLen: html.length,
@@ -235,9 +413,9 @@ export async function runCheckOffers(options?: {
         continue;
       }
 
-      const startsAt = parsed.startsAt ?? item.pubDate ?? new Date();
+      const startsAt = parsed.startsAt ?? item.pubDate ?? now;
       const endsAt = parsed.endsAt;
-      const insertedSaleIds: number[] = [];
+      let recordedForArticle = 0;
 
       if (verification.isTankSale) {
         for (const offer of verification.offers) {
@@ -274,7 +452,7 @@ export async function runCheckOffers(options?: {
             .returning({ id: sales.id });
 
           if (inserted.length > 0) {
-            insertedSaleIds.push(inserted[0].id);
+            recordedForArticle++;
             report.totalNewSales++;
             console.log(
               `     + Recorded sale #${inserted[0].id} for ${tank.name}`
@@ -296,6 +474,7 @@ export async function runCheckOffers(options?: {
           matchedTankCount: verification.offers.length,
           extractor: verification.extractor,
           rawSummary: verification.summary,
+          processedAt: now,
         })
         .onConflictDoUpdate({
           target: processedArticles.url,
@@ -307,16 +486,9 @@ export async function runCheckOffers(options?: {
             matchedTankCount: verification.offers.length,
             extractor: verification.extractor,
             rawSummary: verification.summary,
-            processedAt: new Date(),
+            processedAt: now,
           },
         });
-
-      for (const saleId of insertedSaleIds) {
-        const result = await dispatchSaleNotifications(saleId);
-        console.log(
-          `     @ Alerts for ${result.tankName}: sent=${result.sent}, skipped=${result.skippedAlreadySent}, errors=${result.errors}`
-        );
-      }
 
       report.scanned.push({
         url: item.link,
@@ -331,49 +503,74 @@ export async function runCheckOffers(options?: {
         extractor: verification.extractor,
         isTankSale: verification.isTankSale,
         offersCount: verification.offers.length,
-        recordedSales: insertedSaleIds.length,
+        recordedSales: recordedForArticle,
         summary: verification.summary,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`  ! Error processing ${item.link}:`, msg);
+      let action: "retry_scheduled" | "retry_exhausted" = "retry_scheduled";
+      let attempt = previousAttempts + 1;
       if (!dryRun) {
-        await db
-          .insert(processedArticles)
-          .values({
-            url: item.link,
-            title: item.title,
-            publishedAt: item.pubDate,
-            status: "error",
-            matchedTankCount: 0,
-            extractor: "skipped",
-            rawSummary: msg.slice(0, 280),
-          })
-          .onConflictDoNothing();
+        const retryRes = await recordRetryableFailure(
+          db,
+          item,
+          previousAttempts,
+          msg,
+          now
+        );
+        attempt = retryRes.attempt;
+        if (retryRes.exhausted) {
+          action = "retry_exhausted";
+          report.exhaustedRetries++;
+        }
       }
       report.scanned.push({
         url: item.link,
         title: item.title,
-        action: "error",
+        action,
+        attempt,
         summary: msg.slice(0, 280),
       });
     }
   }
 
   if (!dryRun) {
+    // Dispatch ALL pending notifications (newly inserted + any previously failed / newly started)
+    report.pendingNotificationRuns = await dispatchPendingSaleNotifications(now);
+    for (const res of report.pendingNotificationRuns) {
+      console.log(
+        `     @ Alerts for ${res.tankName}: sent=${res.sent}, skipped=${res.skippedAlreadySent}, errors=${res.errors}${
+          res.deferredUpcoming
+            ? " (deferred upcoming)"
+            : res.suppressedExpired
+              ? " (suppressed expired)"
+              : ""
+        }`
+      );
+    }
+
     await Promise.all([
       db
         .insert(syncStatus)
         .values({
           key: "offers_check",
-          lastRunAt: new Date(),
-          summary: `Scanned ${unprocessed.length} article(s); recorded ${report.totalNewSales} new sale(s).`,
+          lastRunAt: now,
+          summary: `Scanned ${workQueue.length} article(s); recorded ${report.totalNewSales} new sale(s)${
+            report.exhaustedRetries > 0
+              ? `; ${report.exhaustedRetries} exhausted retry(s)`
+              : ""
+          }.`,
         })
         .onConflictDoUpdate({
           target: syncStatus.key,
           set: {
-            lastRunAt: new Date(),
-            summary: `Scanned ${unprocessed.length} article(s); recorded ${report.totalNewSales} new sale(s).`,
+            lastRunAt: now,
+            summary: `Scanned ${workQueue.length} article(s); recorded ${report.totalNewSales} new sale(s)${
+              report.exhaustedRetries > 0
+                ? `; ${report.exhaustedRetries} exhausted retry(s)`
+                : ""
+            }.`,
           },
         }),
       pruneStaleRecords(db),

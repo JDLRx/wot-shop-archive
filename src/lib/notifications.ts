@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import {
   getDb,
   notificationLogs,
@@ -7,6 +7,7 @@ import {
   tanks,
 } from "@/db";
 import { isEmailConfigured, sendSaleAlertEmail } from "@/lib/email";
+import { getSaleWindowState } from "@/lib/normalize";
 
 export interface DispatchSummary {
   saleId: number;
@@ -15,15 +16,37 @@ export interface DispatchSummary {
   sent: number;
   skippedAlreadySent: number;
   errors: number;
+  deferredUpcoming?: boolean;
+  suppressedExpired?: boolean;
+}
+
+/**
+ * Strip subscriber email addresses and hex tokens from provider error messages
+ * so PII and secrets never leak into server or workflow logs.
+ */
+export function sanitizeNotificationError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[redacted-email]")
+    .replace(/\b[a-f0-9]{24,}\b/gi, "[redacted-token]")
+    .slice(0, 240);
 }
 
 /**
  * Send email notifications to all verified subscribers for a given saleId.
- * Uses notification_logs unique index (sale_id, subscription_id) to guarantee
- * no subscriber ever receives a duplicate alert for the same sale.
+ *
+ * Concurrency & recovery guarantees:
+ * - Only active sales (startsAt <= now <= effectiveEnd) dispatch "ON SALE NOW" emails.
+ *   Upcoming sales stay pending (notifiedAt = null) until their start time; expired
+ *   sales are suppressed and marked notifiedAt = now.
+ * - Uses an atomic insert-before-send claim on notification_logs(sale_id, subscription_id)
+ *   so concurrent workers cannot both send to the same subscriber.
+ * - If SMTP fails with a caught error, the claim row is removed so the next scheduled
+ *   run retries only the failed recipient(s).
  */
 export async function dispatchSaleNotifications(
-  saleId: number
+  saleId: number,
+  now = new Date()
 ): Promise<DispatchSummary> {
   const db = getDb();
 
@@ -42,8 +65,41 @@ export async function dispatchSaleNotifications(
   }
 
   const { sale, tank } = saleRow;
+  const windowState = getSaleWindowState(
+    { startsAt: sale.startsAt, endsAt: sale.endsAt },
+    now
+  );
 
-  // Fetch subscribers and existing delivery logs in parallel
+  // Future announcement: leave notifiedAt = null so the first run after startsAt sends it
+  if (windowState === "upcoming") {
+    return {
+      saleId: sale.id,
+      tankName: tank.name,
+      attempted: 0,
+      sent: 0,
+      skippedAlreadySent: 0,
+      errors: 0,
+      deferredUpcoming: true,
+    };
+  }
+
+  // Expired sale: never send a stale "ON SALE NOW" alert
+  if (windowState === "expired") {
+    await db
+      .update(sales)
+      .set({ notifiedAt: now })
+      .where(eq(sales.id, sale.id));
+    return {
+      saleId: sale.id,
+      tankName: tank.name,
+      attempted: 0,
+      sent: 0,
+      skippedAlreadySent: 0,
+      errors: 0,
+      suppressedExpired: true,
+    };
+  }
+
   const [subs, existingLogs] = await Promise.all([
     db
       .select()
@@ -63,7 +119,7 @@ export async function dispatchSaleNotifications(
   if (subs.length === 0) {
     await db
       .update(sales)
-      .set({ notifiedAt: new Date() })
+      .set({ notifiedAt: now })
       .where(eq(sales.id, sale.id));
     return {
       saleId: sale.id,
@@ -88,9 +144,25 @@ export async function dispatchSaleNotifications(
     }
 
     if (!isEmailConfigured()) {
+      errors++;
       console.warn(
-        `[notify] SMTP not configured; skipping alert to ${sub.email} for ${tank.name}`
+        `[notify] SMTP not configured; deferring alert for subscription #${sub.id} (sale #${sale.id}, ${tank.name})`
       );
+      continue;
+    }
+
+    // Atomically claim delivery before calling SMTP so concurrent workers cannot double-send
+    const claimed = await db
+      .insert(notificationLogs)
+      .values({
+        saleId: sale.id,
+        subscriptionId: sub.id,
+      })
+      .onConflictDoNothing()
+      .returning({ id: notificationLogs.id });
+
+    if (claimed.length === 0) {
+      skippedAlreadySent++;
       continue;
     }
 
@@ -110,28 +182,24 @@ export async function dispatchSaleNotifications(
         unsubscribeToken: sub.unsubscribeToken,
       });
 
-      await db
-        .insert(notificationLogs)
-        .values({
-          saleId: sale.id,
-          subscriptionId: sub.id,
-        })
-        .onConflictDoNothing();
-
       sent++;
     } catch (err) {
       errors++;
+      // Release the claim so the next scheduled run retries only this failed recipient
+      await db
+        .delete(notificationLogs)
+        .where(eq(notificationLogs.id, claimed[0].id));
       console.error(
-        `[notify] Failed emailing ${sub.email} for sale #${sale.id}:`,
-        err instanceof Error ? err.message : err
+        `[notify] Failed emailing subscription #${sub.id} for sale #${sale.id}:`,
+        sanitizeNotificationError(err)
       );
     }
   }
 
-  if (errors === 0 && (sent > 0 || subs.length === 0)) {
+  if (errors === 0) {
     await db
       .update(sales)
-      .set({ notifiedAt: new Date() })
+      .set({ notifiedAt: now })
       .where(eq(sales.id, sale.id));
   }
 
@@ -143,4 +211,26 @@ export async function dispatchSaleNotifications(
     skippedAlreadySent,
     errors,
   };
+}
+
+/**
+ * Process all sales with pending notifications (notified_at IS NULL), including
+ * previously failed partial deliveries and newly started upcoming offers.
+ * Runs independently of RSS results so failed emails always recover automatically.
+ */
+export async function dispatchPendingSaleNotifications(
+  now = new Date()
+): Promise<DispatchSummary[]> {
+  const db = getDb();
+  const pendingSales = await db
+    .select({ id: sales.id })
+    .from(sales)
+    .where(isNull(sales.notifiedAt))
+    .orderBy(asc(sales.startsAt), asc(sales.id));
+
+  const results: DispatchSummary[] = [];
+  for (const row of pendingSales) {
+    results.push(await dispatchSaleNotifications(row.id, now));
+  }
+  return results;
 }

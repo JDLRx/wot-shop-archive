@@ -33,6 +33,7 @@ import {
   formatNation,
   formatRelativeDays,
   getEffectiveLastSoldDate,
+  selectDisplaySale,
   formatTankType,
   getSiteBaseUrl,
   getTankAcquisitionInfo,
@@ -178,7 +179,7 @@ export async function generateMetadata({
   const tierRoman = TIER_ROMAN[tank.tier] ?? String(tank.tier);
   const nationLabel = formatNation(tank.nation);
   const typeLabel = formatTankType(tank.type);
-  const latest = sales[0] ?? null;
+  const latest = selectDisplaySale(sales);
   const acquisition = getTankAcquisitionInfo(tank.tankId);
 
   const title = acquisition
@@ -251,7 +252,7 @@ export default async function TankDetailPage({
   const tierRoman = TIER_ROMAN[tank.tier] ?? String(tank.tier);
   const nationLabel = formatNation(tank.nation);
   const typeLabel = formatTankType(tank.type);
-  const latestSale = sales[0] ?? null;
+  const latestSale = selectDisplaySale(sales);
 
   const lastSoldDate = latestSale
     ? getEffectiveLastSoldDate({ ...latestSale, isActiveNow: isOnSaleNow })

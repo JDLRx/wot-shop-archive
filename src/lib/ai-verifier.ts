@@ -255,25 +255,49 @@ export async function verifyOffersWithAi(
 
 /**
  * Deterministic fallback when GEMINI_API_KEY is unset or temporarily unavailable.
- * Keeps only high-confidence candidates that appear in og:description or main headings,
- * and rejects style-only / non-tank articles.
+ * Requires positive evidence that the vehicle itself is sold and rejects
+ * style-only, rental-only, or explicitly excluded articles.
  */
 export function heuristicVerifyOffers(
   article: ParsedOfferArticle,
   candidates: CandidateTankMatch[]
 ): VerificationResult {
   const headlineAndDesc = `${article.title} ${article.ogDescription}`.toLowerCase();
+  const fullText =
+    `${article.title} ${article.ogDescription} ${article.cleanBodyText}`.toLowerCase();
 
-  // Reject articles clearly focused only on 2D/3D styles, boosters, gold packs, or merch
-  const looksLikeNonTankOnly =
-    /\b(3d style|2d style|styles only|personal reserves|gold pack|credit pack|merch|apparel|battle pass)\b/i.test(
-      headlineAndDesc
-    ) && !/\b(premiums?|tanks?|vehicles?|pick a tank)\b/i.test(headlineAndDesc);
+  // Explicit exclusions in the article body/description (e.g. "Buy the style only. Vehicle not included.")
+  const explicitlyExcludesVehicle =
+    /\b(vehicle(?:s)? not included|tank(?:s)? not included|does not include (?:the )?(?:vehicle|tank)|style(?:s)? only|2d style only|3d style only|rental(?:s)? only|for rent only|customization(?:s)? only)\b/i.test(
+      fullText
+    );
 
-  if (looksLikeNonTankOnly) {
+  // Positive evidence that a vehicle itself is being sold alongside styles/extras
+  const hasExplicitVehicleBundleEvidence =
+    /\b(includes? the (?:vehicle|tank)|vehicle \+|tank \+|bundle(?:s)? with (?:the )?(?:vehicle|tank)|add (?:the )?[\w\s.-]+ to your garage|treat your garage to|get (?:the )?[\w\s.-]+ in the premium shop|available for gold|offers? for gold)\b/i.test(
+      fullText
+    );
+
+  if (explicitlyExcludesVehicle && !hasExplicitVehicleBundleEvidence) {
     return {
       isTankSale: false,
-      summary: "Heuristic skipped non-tank offer article.",
+      summary: "Heuristic skipped offer that explicitly excludes the vehicle.",
+      offers: [],
+      extractor: "heuristic",
+    };
+  }
+
+  // Reject articles clearly focused on 2D/3D styles, boosters, gold packs, rentals, or merch
+  // unless there is explicit evidence that vehicles themselves are included in the offer.
+  const looksLikeCosmeticOrNonTank =
+    /\b(3d style|2d style|styles? only|personal reserves|gold pack|credit pack|merch|apparel|battle pass|rental)\b/i.test(
+      headlineAndDesc
+    );
+
+  if (looksLikeCosmeticOrNonTank && !hasExplicitVehicleBundleEvidence) {
+    return {
+      isTankSale: false,
+      summary: "Heuristic skipped cosmetic or non-tank offer article.",
       offers: [],
       extractor: "heuristic",
     };

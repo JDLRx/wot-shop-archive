@@ -61,10 +61,21 @@ export async function GET(request: Request) {
     return NextResponse.redirect(new URL("/?notice=invalid_token", url.origin));
   }
 
+  // Reject stale unverified confirmation tokens older than 7 days
+  const now = new Date();
+  const PENDING_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+  const tokenIssuedAt = row.sub.lastVerificationSentAt ?? row.sub.createdAt;
+  if (
+    !row.sub.verified &&
+    now.getTime() - tokenIssuedAt.getTime() > PENDING_TOKEN_TTL_MS
+  ) {
+    await db.delete(subscriptions).where(eq(subscriptions.id, row.sub.id));
+    return NextResponse.redirect(new URL("/?notice=invalid_token", url.origin));
+  }
+
   // Confirm ALL pending unverified subscriptions for this email in one click
   // so users who queued multiple tanks before checking their inbox don't have
   // to click multiple emails. Rotate every verifyToken so old links cannot replay.
-  const now = new Date();
   const pendingForEmail = await db
     .select({
       id: subscriptions.id,

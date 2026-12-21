@@ -266,6 +266,7 @@ export async function POST(request: Request) {
   const unsubscribeToken =
     existing?.unsubscribeToken ?? crypto.randomBytes(24).toString("hex");
   const now = new Date();
+  let insertedRowId: number | null = null;
 
   if (existing) {
     await db
@@ -273,14 +274,18 @@ export async function POST(request: Request) {
       .set({ verifyToken, lastVerificationSentAt: now })
       .where(eq(subscriptions.id, existing.id));
   } else {
-    await db.insert(subscriptions).values({
-      email,
-      tankId,
-      verified: false,
-      verifyToken,
-      unsubscribeToken,
-      lastVerificationSentAt: now,
-    });
+    const [inserted] = await db
+      .insert(subscriptions)
+      .values({
+        email,
+        tankId,
+        verified: false,
+        verifyToken,
+        unsubscribeToken,
+        lastVerificationSentAt: now,
+      })
+      .returning({ id: subscriptions.id });
+    insertedRowId = inserted?.id ?? null;
   }
 
   if (!isEmailConfigured()) {
@@ -304,7 +309,30 @@ export async function POST(request: Request) {
       unsubscribeToken,
     });
   } catch (err) {
-    console.error("Failed sending verification email:", err);
+    // Roll back cooldown / token rotation on SMTP failure so the user can retry immediately
+    // and any previously delivered confirmation link remains valid.
+    try {
+      if (existing) {
+        await db
+          .update(subscriptions)
+          .set({
+            verifyToken: existing.verifyToken,
+            lastVerificationSentAt: existing.lastVerificationSentAt,
+          })
+          .where(eq(subscriptions.id, existing.id));
+      } else if (insertedRowId !== null) {
+        await db
+          .delete(subscriptions)
+          .where(eq(subscriptions.id, insertedRowId));
+      }
+    } catch (rollbackErr) {
+      console.error("Failed rolling back pending subscription after SMTP error:", rollbackErr);
+    }
+
+    console.error(
+      "Failed sending verification email:",
+      err instanceof Error ? err.message : err
+    );
     return NextResponse.json(
       { error: "Could not send confirmation email. Please try again later." },
       { status: 500 }

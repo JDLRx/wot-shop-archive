@@ -475,6 +475,69 @@ export function formatChannel(channel: string): string {
   return CHANNEL_LABELS[channel] ?? channel;
 }
 
+/** Assumed sale duration when an offer article does not specify an end date. */
+export const UNKNOWN_SALE_END_MS = 7 * 24 * 60 * 60 * 1000;
+
+export type SaleWindowState = "upcoming" | "active" | "expired";
+
+/**
+ * Shared rule used by catalog, detail pages, and email alert delivery to
+ * determine whether an offer is upcoming, currently active, or expired.
+ */
+export function getSaleWindowState(
+  sale: { startsAt: Date | string; endsAt?: Date | string | null },
+  now = new Date()
+): SaleWindowState {
+  const nowMs = now.getTime();
+  const startMs = new Date(sale.startsAt).getTime();
+  if (Number.isNaN(startMs)) return "expired";
+  if (startMs > nowMs) return "upcoming";
+
+  const parsedEndMs = sale.endsAt ? new Date(sale.endsAt).getTime() : Number.NaN;
+  const effectiveEndMs =
+    !Number.isNaN(parsedEndMs) && parsedEndMs >= startMs
+      ? parsedEndMs
+      : startMs + UNKNOWN_SALE_END_MS;
+
+  return nowMs <= effectiveEndMs ? "active" : "expired";
+}
+
+/**
+ * Choose the best offer to display for a tank when multiple sales exist:
+ * 1. Currently active sale (most recent start first)
+ * 2. Most recent already-started (expired) sale
+ * 3. Upcoming sale (earliest start first)
+ * Prevents a future announcement from hijacking an active badge, price, or link.
+ */
+export function selectDisplaySale<
+  T extends { id?: number; startsAt: Date | string; endsAt?: Date | string | null }
+>(salesList: T[], now = new Date()): T | null {
+  if (salesList.length === 0) return null;
+
+  const rank = (s: T): number => {
+    const state = getSaleWindowState(s, now);
+    if (state === "active") return 0;
+    if (state === "expired") return 1;
+    return 2;
+  };
+
+  return [...salesList].sort((a, b) => {
+    const ra = rank(a);
+    const rb = rank(b);
+    if (ra !== rb) return ra - rb;
+
+    const sa = new Date(a.startsAt).getTime();
+    const sb = new Date(b.startsAt).getTime();
+    // For upcoming sales, show the soonest one; for active/expired, show the most recent one
+    if (ra === 2) {
+      if (sa !== sb) return sa - sb;
+    } else if (sa !== sb) {
+      return sb - sa;
+    }
+    return (b.id ?? 0) - (a.id ?? 0);
+  })[0];
+}
+
 export function getEffectiveLastSoldDate(
   sale: {
     startsAt: Date | string;
