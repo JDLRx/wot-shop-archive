@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, gte, sql } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { getDb, isDatabaseConfigured, subscriptions, tanks } from "@/db";
@@ -57,57 +57,59 @@ export async function GET(request: Request) {
     .where(eq(subscriptions.verifyToken, token))
     .limit(1);
 
-  if (!row) {
+  if (!row || row.sub.verified) {
     return NextResponse.redirect(new URL("/?notice=invalid_token", url.origin));
   }
 
   // Reject stale unverified confirmation tokens older than 7 days
   const now = new Date();
   const PENDING_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+  const cutoff = new Date(now.getTime() - PENDING_TOKEN_TTL_MS);
   const tokenIssuedAt = row.sub.lastVerificationSentAt ?? row.sub.createdAt;
-  if (
-    !row.sub.verified &&
-    now.getTime() - tokenIssuedAt.getTime() > PENDING_TOKEN_TTL_MS
-  ) {
-    await db.delete(subscriptions).where(eq(subscriptions.id, row.sub.id));
+  const clickedToken = and(
+    eq(subscriptions.id, row.sub.id),
+    eq(subscriptions.verified, false),
+    eq(subscriptions.verifyToken, token)
+  );
+  if (tokenIssuedAt < cutoff) {
+    await db.delete(subscriptions).where(clickedToken);
     return NextResponse.redirect(new URL("/?notice=invalid_token", url.origin));
   }
 
-  // Confirm ALL pending unverified subscriptions for this email in one click
-  // so users who queued multiple tanks before checking their inbox don't have
-  // to click multiple emails. Rotate every verifyToken so old links cannot replay.
-  const pendingForEmail = await db
-    .select({
-      id: subscriptions.id,
-      tankId: subscriptions.tankId,
+  // Consume the clicked token once before authorizing any other changes.
+  const [consumed] = await db
+    .update(subscriptions)
+    .set({
+      verified: true,
+      verifiedAt: now,
+      verifyToken: crypto.randomBytes(24).toString("hex"),
     })
-    .from(subscriptions)
+    .where(clickedToken)
+    .returning({ tankId: subscriptions.tankId });
+  if (!consumed) {
+    return NextResponse.redirect(new URL("/?notice=invalid_token", url.origin));
+  }
+
+  const otherPending = await db
+    .update(subscriptions)
+    .set({
+      verified: true,
+      verifiedAt: now,
+      verifyToken: sql`replace(gen_random_uuid()::text, '-', '')`,
+    })
     .where(
       and(
         eq(subscriptions.email, row.sub.email),
-        eq(subscriptions.verified, false)
+        eq(subscriptions.verified, false),
+        gte(
+          sql`coalesce(${subscriptions.lastVerificationSentAt}, ${subscriptions.createdAt})`,
+          cutoff.toISOString()
+        )
       )
-    );
+    )
+    .returning({ tankId: subscriptions.tankId });
 
-  const rowsToConfirm =
-    pendingForEmail.length > 0
-      ? pendingForEmail
-      : [{ id: row.sub.id, tankId: row.sub.tankId }];
-
-  const confirmedTankIds = new Set<number>();
-  for (const pending of rowsToConfirm) {
-    const rotatedVerifyToken = crypto.randomBytes(24).toString("hex");
-    await db
-      .update(subscriptions)
-      .set({
-        verified: true,
-        verifiedAt: now,
-        verifyToken: rotatedVerifyToken,
-      })
-      .where(eq(subscriptions.id, pending.id));
-    confirmedTankIds.add(pending.tankId);
-  }
-
+  const confirmedTankIds = new Set([consumed.tankId, ...otherPending.map((r) => r.tankId)]);
   for (const confirmedTankId of confirmedTankIds) {
     await syncTankWatchersCount(confirmedTankId);
   }

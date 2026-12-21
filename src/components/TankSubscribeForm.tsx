@@ -80,7 +80,6 @@ export function TankSubscribeForm({
   const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<{
     email: string;
-    pendingTankName?: string;
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -198,10 +197,6 @@ export function TankSubscribeForm({
         saveStoredEmail(trimmedEmail);
         setPendingConfirm({
           email: trimmedEmail,
-          pendingTankName:
-            typeof data.pendingTankName === "string"
-              ? data.pendingTankName
-              : undefined,
         });
         setEmail(trimmedEmail);
       } else {
@@ -259,11 +254,7 @@ export function TankSubscribeForm({
                   A confirmation email is already waiting in{" "}
                   <strong className="font-semibold text-foreground">
                     {pendingConfirm.email}
-                  </strong>
-                  {pendingConfirm.pendingTankName
-                    ? ` (for ${pendingConfirm.pendingTankName})`
-                    : ""}
-                  .
+                  </strong>.
                 </>
               ) : submittedEmail ? (
                 <>

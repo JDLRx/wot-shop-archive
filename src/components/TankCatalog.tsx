@@ -777,7 +777,6 @@ export function TankCatalog({
   const [subFeedback, setSubFeedback] = useState<{
     type: "success" | "pending" | "error";
     text: string;
-    pendingTankName?: string;
   } | null>(null);
 
   // Sale history dialog state + client cache so re-opening a tank is instant
@@ -1196,10 +1195,6 @@ export function TankCatalog({
           text:
             data.message ||
             "Please confirm your email in your inbox first before activating more tanks.",
-          pendingTankName:
-            typeof data.pendingTankName === "string"
-              ? data.pendingTankName
-              : undefined,
         });
         setEmail(trimmedEmail);
       } else {
@@ -2161,18 +2156,7 @@ npm run check:offers`}
                   A confirmation email is already waiting in{" "}
                   <strong className="font-semibold text-foreground break-all">
                     {submittedEmail}
-                  </strong>
-                  {subFeedback.pendingTankName ? (
-                    <>
-                      {" "}
-                      (for{" "}
-                      <strong className="font-semibold text-foreground">
-                        {subFeedback.pendingTankName}
-                      </strong>
-                      )
-                    </>
-                  ) : null}
-                  .
+                  </strong>.
                 </DialogDescription>
               </DialogHeader>
 

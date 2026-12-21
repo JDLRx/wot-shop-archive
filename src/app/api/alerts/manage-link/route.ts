@@ -1,3 +1,4 @@
+import { sanitizeNotificationError } from "@/lib/notification-error";
 import { count, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -132,7 +133,7 @@ export async function POST(request: Request) {
       unsubscribeAllToken,
     });
   } catch (err) {
-    console.error("Failed sending manage alerts email:", err);
+    console.error("Failed sending manage alerts email:", sanitizeNotificationError(err));
     return NextResponse.json(
       { error: "Could not send email. Please try again later." },
       { status: 500 }

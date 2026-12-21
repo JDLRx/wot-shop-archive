@@ -1,3 +1,4 @@
+import { sanitizeNotificationError } from "@/lib/notification-error";
 import crypto from "crypto";
 import { and, count, eq } from "drizzle-orm";
 import { cookies } from "next/headers";
@@ -76,6 +77,13 @@ export async function POST(request: Request) {
     return NextResponse.json(
       { error: "Please enter a valid email address" },
       { status: 400 }
+    );
+  }
+
+  if (!isInstantSessionMode && !isEmailConfigured()) {
+    return NextResponse.json(
+      { error: "Email delivery is not configured on this server." },
+      { status: 503 }
     );
   }
 
@@ -224,14 +232,8 @@ export async function POST(request: Request) {
 
   // Block sending additional confirmation emails while any confirmation for this email is still pending
   const pendingRows = await db
-    .select({
-      id: subscriptions.id,
-      tankId: subscriptions.tankId,
-      lastVerificationSentAt: subscriptions.lastVerificationSentAt,
-      tankName: tanks.name,
-    })
+    .select({ lastVerificationSentAt: subscriptions.lastVerificationSentAt })
     .from(subscriptions)
-    .innerJoin(tanks, eq(subscriptions.tankId, tanks.tankId))
     .where(
       and(eq(subscriptions.email, email), eq(subscriptions.verified, false))
     );
@@ -245,7 +247,6 @@ export async function POST(request: Request) {
     return NextResponse.json({
       status: "confirmation_pending",
       tankId,
-      pendingTankName: recentPending.tankName,
       message:
         "Please confirm your email in your inbox first before activating more tanks.",
     });
@@ -269,10 +270,18 @@ export async function POST(request: Request) {
   let insertedRowId: number | null = null;
 
   if (existing) {
-    await db
+    const [reserved] = await db
       .update(subscriptions)
       .set({ verifyToken, lastVerificationSentAt: now })
-      .where(eq(subscriptions.id, existing.id));
+      .where(
+        and(
+          eq(subscriptions.id, existing.id),
+          eq(subscriptions.verified, false),
+          eq(subscriptions.verifyToken, existing.verifyToken)
+        )
+      )
+      .returning({ id: subscriptions.id });
+    if (!reserved) return uniformResponse;
   } else {
     const [inserted] = await db
       .insert(subscriptions)
@@ -286,15 +295,6 @@ export async function POST(request: Request) {
       })
       .returning({ id: subscriptions.id });
     insertedRowId = inserted?.id ?? null;
-  }
-
-  if (!isEmailConfigured()) {
-    return NextResponse.json({
-      status: "pending_smtp",
-      tankId,
-      message:
-        "Subscription saved, but SMTP email is not configured on this server yet.",
-    });
   }
 
   try {
@@ -312,26 +312,32 @@ export async function POST(request: Request) {
     // Roll back cooldown / token rotation on SMTP failure so the user can retry immediately
     // and any previously delivered confirmation link remains valid.
     try {
-      if (existing) {
-        await db
-          .update(subscriptions)
-          .set({
+      const attemptId = existing?.id ?? insertedRowId;
+      if (attemptId !== null) {
+        const stillPending = and(
+          eq(subscriptions.id, attemptId),
+          eq(subscriptions.verified, false),
+          eq(subscriptions.verifyToken, verifyToken)
+        );
+        if (existing) {
+          await db.update(subscriptions).set({
             verifyToken: existing.verifyToken,
             lastVerificationSentAt: existing.lastVerificationSentAt,
-          })
-          .where(eq(subscriptions.id, existing.id));
-      } else if (insertedRowId !== null) {
-        await db
-          .delete(subscriptions)
-          .where(eq(subscriptions.id, insertedRowId));
+          }).where(stillPending);
+        } else {
+          await db.delete(subscriptions).where(stillPending);
+        }
       }
     } catch (rollbackErr) {
-      console.error("Failed rolling back pending subscription after SMTP error:", rollbackErr);
+      console.error(
+        "Failed rolling back pending subscription after SMTP error:",
+        sanitizeNotificationError(rollbackErr)
+      );
     }
 
     console.error(
       "Failed sending verification email:",
-      err instanceof Error ? err.message : err
+      sanitizeNotificationError(err)
     );
     return NextResponse.json(
       { error: "Could not send confirmation email. Please try again later." },

@@ -63,6 +63,7 @@ export async function fetchWotEuRss(
       Accept: "application/rss+xml, application/xml, text/xml",
     },
     cache: "no-store",
+    signal: AbortSignal.timeout(15000),
   });
 
   if (!res.ok) {
@@ -159,6 +160,7 @@ export async function fetchArticleHtmlWithMeta(
       "Accept-Language": "en-US,en;q=0.9",
     },
     cache: "no-store",
+    signal: AbortSignal.timeout(15000),
   });
 
   if (!res.ok) {

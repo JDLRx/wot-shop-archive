@@ -45,6 +45,10 @@ export async function POST(request: Request) {
       revalidateTag(CATALOG_CACHE_TAG);
     }
 
+    if (report.rssError !== null) {
+      return NextResponse.json({ ok: false, ...report }, { status: 503 });
+    }
+
     return NextResponse.json({
       ok: true,
       region: process.env.VERCEL_REGION ?? "local",

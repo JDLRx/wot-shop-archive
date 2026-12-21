@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt } from "drizzle-orm";
+import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import {
   getDb,
   processedArticles,
@@ -79,6 +79,7 @@ export interface ScannedArticleReport {
 
 export interface CheckOffersRunReport {
   rssCount: number;
+  rssError: string | null;
   unprocessedCount: number;
   dueRetryCount: number;
   exhaustedRetries: number;
@@ -87,9 +88,9 @@ export interface CheckOffersRunReport {
   scanned: ScannedArticleReport[];
 }
 
-async function pruneStaleRecords(db: ReturnType<typeof getDb>) {
-  const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+async function pruneStaleRecords(db: ReturnType<typeof getDb>, now: Date) {
+  const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
   await Promise.all([
     db.delete(rateLimits).where(lt(rateLimits.windowStart, oneDayAgo)),
     db
@@ -97,7 +98,10 @@ async function pruneStaleRecords(db: ReturnType<typeof getDb>) {
       .where(
         and(
           eq(subscriptions.verified, false),
-          lt(subscriptions.createdAt, sevenDaysAgo)
+          lt(
+            sql`coalesce(${subscriptions.lastVerificationSentAt}, ${subscriptions.createdAt})`,
+            sevenDaysAgo.toISOString()
+          )
         )
       ),
   ]);
@@ -158,7 +162,7 @@ export async function runCheckOffers(options?: {
     rssItems = await fetchWotEuRss();
     console.log(`Found ${rssItems.length} RSS articles.`);
   } catch (err) {
-    rssFetchError = err instanceof Error ? err.message : String(err);
+    rssFetchError = (err instanceof Error ? err.message : String(err)) || "RSS fetch failed";
     console.error("RSS fetch failed; continuing with due retries and pending alerts:", rssFetchError);
   }
 
@@ -239,6 +243,7 @@ export async function runCheckOffers(options?: {
 
   const report: CheckOffersRunReport = {
     rssCount: rssItems.length,
+    rssError: rssFetchError,
     unprocessedCount: newRssWork.length,
     dueRetryCount: dueRetryItems.length,
     exhaustedRetries: 0,
@@ -247,32 +252,38 @@ export async function runCheckOffers(options?: {
     scanned: [],
   };
 
-  if (workQueue.length === 0) {
-    if (db && !dryRun) {
-      // Always process pending/failed sale notifications even when RSS has no new articles
-      report.pendingNotificationRuns = await dispatchPendingSaleNotifications(now);
-      await Promise.all([
-        db
-          .insert(syncStatus)
-          .values({
-            key: "offers_check",
-            lastRunAt: now,
-            summary: rssFetchError
-              ? `RSS unavailable (${rssFetchError.slice(0, 100)}); processed ${report.pendingNotificationRuns.length} pending notification(s).`
-              : "Checked RSS feed; no new articles.",
-          })
-          .onConflictDoUpdate({
-            target: syncStatus.key,
-            set: {
-              lastRunAt: now,
-              summary: rssFetchError
-                ? `RSS unavailable (${rssFetchError.slice(0, 100)}); processed ${report.pendingNotificationRuns.length} pending notification(s).`
-                : "Checked RSS feed; no new articles.",
-            },
-          }),
-        pruneStaleRecords(db),
-      ]);
+  async function finishRun() {
+    if (!db || dryRun) return;
+    report.pendingNotificationRuns = await dispatchPendingSaleNotifications(now);
+    for (const res of report.pendingNotificationRuns) {
+      console.log(
+        `     @ Alerts for ${res.tankName}: sent=${res.sent}, skipped=${res.skippedAlreadySent}, errors=${res.errors}${
+          res.deferredUpcoming
+            ? " (deferred upcoming)"
+            : res.suppressedExpired
+              ? " (suppressed expired)"
+              : ""
+        }`
+      );
     }
+    await pruneStaleRecords(db, now);
+    if (rssFetchError !== null) return;
+
+    const summary = workQueue.length === 0
+      ? "Checked RSS feed; no new articles."
+      : `Scanned ${workQueue.length} article(s); recorded ${report.totalNewSales} new sale(s)` +
+        (report.exhaustedRetries ? `; ${report.exhaustedRetries} exhausted retry(s).` : ".");
+    await db
+      .insert(syncStatus)
+      .values({ key: "offers_check", lastRunAt: now, summary })
+      .onConflictDoUpdate({
+        target: syncStatus.key,
+        set: { lastRunAt: now, summary },
+      });
+  }
+
+  if (workQueue.length === 0) {
+    await finishRun();
     console.log("Nothing new to process. Done.");
     return report;
   }
@@ -382,6 +393,10 @@ export async function runCheckOffers(options?: {
       }
 
       const verification = await verifyOffersWithAi(parsed, candidates);
+      if (verification.degraded) {
+        // Use the same bounded retry path as temporary article fetch failures.
+        throw new Error("Gemini verification unavailable; deferring heuristic result.");
+      }
       console.log(
         `  -> extractor=${verification.extractor}, isTankSale=${verification.isTankSale}, offers=${verification.offers.length}`
       );
@@ -535,48 +550,7 @@ export async function runCheckOffers(options?: {
     }
   }
 
-  if (!dryRun) {
-    // Dispatch ALL pending notifications (newly inserted + any previously failed / newly started)
-    report.pendingNotificationRuns = await dispatchPendingSaleNotifications(now);
-    for (const res of report.pendingNotificationRuns) {
-      console.log(
-        `     @ Alerts for ${res.tankName}: sent=${res.sent}, skipped=${res.skippedAlreadySent}, errors=${res.errors}${
-          res.deferredUpcoming
-            ? " (deferred upcoming)"
-            : res.suppressedExpired
-              ? " (suppressed expired)"
-              : ""
-        }`
-      );
-    }
-
-    await Promise.all([
-      db
-        .insert(syncStatus)
-        .values({
-          key: "offers_check",
-          lastRunAt: now,
-          summary: `Scanned ${workQueue.length} article(s); recorded ${report.totalNewSales} new sale(s)${
-            report.exhaustedRetries > 0
-              ? `; ${report.exhaustedRetries} exhausted retry(s)`
-              : ""
-          }.`,
-        })
-        .onConflictDoUpdate({
-          target: syncStatus.key,
-          set: {
-            lastRunAt: now,
-            summary: `Scanned ${workQueue.length} article(s); recorded ${report.totalNewSales} new sale(s)${
-              report.exhaustedRetries > 0
-                ? `; ${report.exhaustedRetries} exhausted retry(s)`
-                : ""
-            }.`,
-          },
-        }),
-      pruneStaleRecords(db),
-    ]);
-  }
-
+  await finishRun();
   console.log(
     `Finished checking offers. Recorded ${report.totalNewSales} new sale(s).`
   );

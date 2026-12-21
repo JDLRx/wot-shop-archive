@@ -102,6 +102,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid endsAt date" }, { status: 400 });
   }
 
+  if (endsAt && endsAt < startsAt) {
+    return NextResponse.json({ error: "End date cannot precede start date." }, { status: 400 });
+  }
+
   const db = getDb();
   const [tank] = await db
     .select()
@@ -134,6 +138,7 @@ export async function POST(request: Request) {
       startsAt,
       endsAt,
       sourceType: "manual_admin",
+      notifiedAt: data.notifySubscribers ? null : new Date(),
       sourceTitle: data.sourceTitle || `Manual offer (${tank.name})`,
       sourceUrl: safeSourceUrl,
       notes: data.notes || null,

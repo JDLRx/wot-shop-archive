@@ -1,6 +1,7 @@
 import { ImageResponse } from "next/og";
 import {
   formatChannel,
+  selectDisplaySale,
   formatNation,
   formatTankType,
   TIER_ROMAN,
@@ -75,7 +76,7 @@ export default async function TankOpenGraphImage({
   const tierRoman = data ? (TIER_ROMAN[data.tank.tier] ?? String(data.tank.tier)) : null;
   const nationLabel = data ? formatNation(data.tank.nation) : null;
   const typeLabel = data ? formatTankType(data.tank.type) : null;
-  const latestSale = data?.sales[0] ?? null;
+  const latestSale = selectDisplaySale(data?.sales ?? []);
   const isOnSaleNow = data?.isOnSaleNow ?? false;
 
   const priceText = data

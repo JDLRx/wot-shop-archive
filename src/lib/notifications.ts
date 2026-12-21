@@ -7,6 +7,7 @@ import {
   tanks,
 } from "@/db";
 import { isEmailConfigured, sendSaleAlertEmail } from "@/lib/email";
+import { sanitizeNotificationError } from "@/lib/notification-error";
 import { getSaleWindowState } from "@/lib/normalize";
 
 export interface DispatchSummary {
@@ -20,17 +21,7 @@ export interface DispatchSummary {
   suppressedExpired?: boolean;
 }
 
-/**
- * Strip subscriber email addresses and hex tokens from provider error messages
- * so PII and secrets never leak into server or workflow logs.
- */
-export function sanitizeNotificationError(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err);
-  return raw
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[redacted-email]")
-    .replace(/\b[a-f0-9]{24,}\b/gi, "[redacted-token]")
-    .slice(0, 240);
-}
+export { sanitizeNotificationError } from "@/lib/notification-error";
 
 /**
  * Send email notifications to all verified subscribers for a given saleId.

@@ -1,3 +1,4 @@
+import { sanitizeNotificationError } from "@/lib/notification-error";
 import nodemailer from "nodemailer";
 import {
   formatChannel,
@@ -37,6 +38,9 @@ function getTransporter(): nodemailer.Transporter {
 
   cachedTransporter = nodemailer.createTransport({
     pool: true,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
     maxConnections: 3,
     maxMessages: 100,
     host,
@@ -65,7 +69,8 @@ export async function sendEmail(msg: EmailMessage): Promise<void> {
 
   if (!isEmailConfigured()) {
     console.warn(
-      `[email] SMTP not configured. Would send "${msg.subject}" to ${msg.to}`
+      "[email] SMTP not configured. Skipping delivery:",
+      sanitizeNotificationError(msg.subject)
     );
     return;
   }

@@ -58,6 +58,7 @@ export interface VerificationResult {
   summary: string;
   offers: ConfirmedOffer[];
   extractor: "gemini" | "heuristic";
+  degraded?: boolean;
 }
 
 let cachedAiClient: GoogleGenAI | null = null;
@@ -249,7 +250,7 @@ export async function verifyOffersWithAi(
       "Gemini verification failed, falling back to deterministic heuristic:",
       err instanceof Error ? err.message : err
     );
-    return heuristicVerifyOffers(article, candidates);
+    return { ...heuristicVerifyOffers(article, candidates), degraded: true };
   }
 }
 
@@ -278,7 +279,7 @@ export function heuristicVerifyOffers(
       fullText
     );
 
-  if (explicitlyExcludesVehicle && !hasExplicitVehicleBundleEvidence) {
+  if (explicitlyExcludesVehicle) {
     return {
       isTankSale: false,
       summary: "Heuristic skipped offer that explicitly excludes the vehicle.",
