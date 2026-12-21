@@ -13,7 +13,7 @@ import {
 import { verifyOffersWithAi } from "../src/lib/ai-verifier";
 import { dispatchSaleNotifications } from "../src/lib/notifications";
 import {
-  fetchArticleHtml,
+  fetchArticleHtmlWithMeta,
   fetchWotEuRss,
   isCandidateOfferArticle,
   matchCandidateTanks,
@@ -132,9 +132,25 @@ async function main() {
 
     console.log(`[SCAN] ${item.title} -> ${item.link}`);
     try {
-      const html = await fetchArticleHtml(item.link);
+      const { html, status, finalUrl } = await fetchArticleHtmlWithMeta(
+        item.link
+      );
       const parsed = parseOfferArticleHtml(html, item.link);
       const candidates = matchCandidateTanks(parsed, masterTanks);
+      console.log(
+        `  -> fetched status=${status}, finalUrl=${finalUrl}, htmlLen=${html.length}, bodyLen=${parsed.cleanBodyText.length}, goldSpans=${parsed.goldTankSpans.length}, candidates=${candidates.length}`
+      );
+
+      // Guard against bot-challenge / empty stub pages returning HTTP 200 so we never
+      // permanently blacklist a real offer in processed_articles.
+      if (parsed.cleanBodyText.length < 200 && candidates.length === 0) {
+        const preview = html.replace(/\s+/g, " ").slice(0, 350);
+        console.warn(
+          `  -> [WARN] Suspiciously short/empty article body (${parsed.cleanBodyText.length} chars); skipping processed_articles so next run retries. Preview: ${preview}`
+        );
+        continue;
+      }
+
       const verification = await verifyOffersWithAi(parsed, candidates);
 
       console.log(

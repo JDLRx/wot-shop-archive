@@ -144,10 +144,18 @@ export function isCandidateOfferArticle(item: RssArticleItem): boolean {
   return OFFER_KEYWORDS.test(combined);
 }
 
-export async function fetchArticleHtml(url: string): Promise<string> {
+export interface FetchedArticleResult {
+  html: string;
+  status: number;
+  finalUrl: string;
+}
+
+export async function fetchArticleHtmlWithMeta(
+  url: string
+): Promise<FetchedArticleResult> {
   const res = await fetch(url, {
     headers: {
-      "User-Agent": "WoTAlerts/1.0 (+https://github.com)",
+      "User-Agent": "WoTAlerts/1.0 (+https://wotalerts.com)",
       "Accept-Language": "en-US,en;q=0.9",
     },
     cache: "no-store",
@@ -157,7 +165,16 @@ export async function fetchArticleHtml(url: string): Promise<string> {
     throw new Error(`Failed to fetch article ${url} (${res.status})`);
   }
 
-  return res.text();
+  return {
+    html: await res.text(),
+    status: res.status,
+    finalUrl: res.url || url,
+  };
+}
+
+export async function fetchArticleHtml(url: string): Promise<string> {
+  const { html } = await fetchArticleHtmlWithMeta(url);
+  return html;
 }
 
 export function parseOfferArticleHtml(
