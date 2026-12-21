@@ -93,6 +93,7 @@ import {
   formatChannel,
   formatNation,
   formatRelativeDays,
+  getEffectiveLastSoldDate,
   formatRelativeTime,
   formatTankType,
   getTankAcquisitionInfo,
@@ -736,8 +737,14 @@ export function TankCatalog({
 
   // Precompute normalized search strings, numeric timestamps, prices, and formatted labels once
   const indexedTanks = useMemo<IndexedTank[]>(() => {
+    const now = new Date();
     return initialTanks.map((tank) => {
-      const startDate = tank.lastSale ? new Date(tank.lastSale.startsAt) : null;
+      const lastSoldDate = tank.lastSale
+        ? getEffectiveLastSoldDate(
+            { ...tank.lastSale, isActiveNow: tank.isOnSaleNow },
+            now
+          )
+        : null;
       const endDate = tank.lastSale?.endsAt
         ? new Date(tank.lastSale.endsAt)
         : null;
@@ -746,16 +753,16 @@ export function TankCatalog({
         tank,
         searchKey: foldSearchText(`${tank.name} ${tank.shortName}`),
         searchKeyCompact: compactSearchText(`${tank.name} ${tank.shortName}`),
-        lastSoldMs: startDate ? startDate.getTime() : null,
+        lastSoldMs: lastSoldDate?.getTime() ?? null,
         comparablePrice: getComparablePrice(tank),
         price: getPriceDisplay(tank),
         safeOfferUrl: sanitizeHttpUrl(tank.lastSale?.sourceUrl),
-        lastSoldRelative: startDate ? formatRelativeDays(startDate) : "",
-        lastSoldDateStr: startDate ? DATE_LONG_FMT.format(startDate) : null,
-        activeUntilStr: endDate
+        lastSoldRelative: lastSoldDate ? formatRelativeDays(lastSoldDate) : "",
+        lastSoldDateStr: lastSoldDate ? DATE_LONG_FMT.format(lastSoldDate) : null,
+        activeUntilStr: endDate && Number.isFinite(endDate.getTime())
           ? `Until ${DATE_SHORT_FMT.format(endDate)}`
-          : startDate
-            ? `Since ${DATE_SHORT_FMT.format(startDate)}`
+          : lastSoldDate
+            ? `Since ${DATE_SHORT_FMT.format(lastSoldDate)}`
             : null,
       };
     });
@@ -826,15 +833,9 @@ export function TankCatalog({
       return true;
     });
 
-    // Skip sorting if already in default server-sorted order
-    if (sortField === "lastSold" && sortDir === "desc") {
-      return list;
-    }
-
-    const sorted = [...list];
     const dir = sortDir === "desc" ? -1 : 1;
 
-    sorted.sort((a, b) => {
+    list.sort((a, b) => {
       if (sortField === "name") {
         return a.tank.name.localeCompare(b.tank.name) * dir;
       }
@@ -871,7 +872,9 @@ export function TankCatalog({
         );
       }
 
-      // sortField === "lastSold" && sortDir === "asc"
+      if (sortDir === "desc" && a.tank.isOnSaleNow !== b.tank.isOnSaleNow) {
+        return a.tank.isOnSaleNow ? -1 : 1;
+      }
       const aTime = a.lastSoldMs;
       const bTime = b.lastSoldMs;
       if (aTime === null && bTime === null) {
@@ -886,7 +889,7 @@ export function TankCatalog({
         b.tank.tier - a.tank.tier || a.tank.name.localeCompare(b.tank.name)
       );
     });
-    return sorted;
+    return list;
   }, [
     indexedTanks,
     deferredSearch,

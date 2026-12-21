@@ -475,6 +475,21 @@ export function formatChannel(channel: string): string {
   return CHANNEL_LABELS[channel] ?? channel;
 }
 
+export function getEffectiveLastSoldDate(
+  sale: {
+    startsAt: Date | string;
+    endsAt?: Date | string | null;
+    isActiveNow?: boolean;
+  },
+  now = new Date()
+): Date {
+  const start = new Date(sale.startsAt);
+  if (sale.isActiveNow || !sale.endsAt) return start;
+
+  const end = new Date(sale.endsAt);
+  return end >= start && end <= now ? end : start;
+}
+
 export function formatRelativeDays(date: Date | string | null | undefined): string {
   if (!date) return "Never recorded";
   const d = typeof date === "string" ? new Date(date) : date;

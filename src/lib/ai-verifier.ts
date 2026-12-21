@@ -126,7 +126,9 @@ export async function verifyOffersWithAi(
       "1. ONLY include tanks that the player can actually BUY/OBTAIN as a vehicle in this offer (including Battle Pass Special Chapter vehicles buyable via Improved Pass/stages, and Premium/Special vehicles that drop from purchasable Loot Boxes / Large Boxes / Crates / Chests).",
       "2. EXCLUDE tanks that are only mentioned for a 2D/3D style (e.g. Wonder Boxes containing only styles/commanders), camo, decal, rental, Twitch drop, balance patch, comparison, non-tank bundle (boosters, credits, gold-only packs, merch), OR permanent seasonal Battle Pass Token Store reward tanks (like Char Futur 4, AE Phase I, Cobra, Kunze Panzer) unless directly sold for EUR/Gold.",
       "3. ONLY use tankId values that appear verbatim in the CANDIDATE LIST.",
-      "4. If the article states a specific EUR, Gold, or Bonds price for a tank, extract priceAmount + currency + a SHORT priceLabel (max 24 chars, e.g. '€39.99' or '10,300 Gold'). If no exact numeric price is stated (such as random Loot Box drops), leave priceAmount, currency, and priceLabel as null — NEVER put sentences or bundle explanations in priceLabel (use notes instead).",
+      "4. For EACH vehicle, compare ALL tabs and bundles before returning one offer. ALWAYS select the lowest actual standalone purchase price (tank plus garage slot/crew only, often Standard or Arrived to Celebrate).",
+      "Ignore deluxe bundles with styles, reserves or other extras (Ready to Celebrate, Supreme, Ultimate, Ready for Battle), even if listed first. Never use crossed-out pre-discount prices, compensation values or candidate basePriceGold.",
+      "Use the final discounted priceAmount and currency from the same package. Prefer null for priceLabel or a short matching price like '8,800 Gold' (max 24 characters). Put explanations in notes. If no exact standalone price is stated, including random loot drops, set all three price fields to null.",
       "5. Choose the best channel: premium_shop, ingame_gold, auction, trade_in, battle_pass (for Battle Pass Special Chapters / Improved Pass / stage-gated vehicles), loot_boxes (ALWAYS use loot_boxes — NEVER premium_shop — for Holiday Ops Large Boxes, Emerald Boxes/Chests, Serpentine Boxes, Engineer's Crates, Raumfalte Cargo, or any random loot container drops), event, or other.",
       "",
       `ARTICLE TITLE: ${article.title}`,
@@ -169,13 +171,24 @@ export async function verifyOffersWithAi(
                       "other",
                     ],
                   },
-                  priceAmount: { type: Type.NUMBER, nullable: true },
+                  priceAmount: {
+                    type: Type.NUMBER,
+                    nullable: true,
+                    description:
+                      "Lowest payable standalone tank price across all tabs after discounts. Exclude deluxe bundles, crossed-out prices and compensation. Null if unavailable.",
+                  },
                   currency: {
                     type: Type.STRING,
                     enum: ["EUR", "GOLD", "BONDS"],
+                    description: "Currency of the cheapest standalone price, or null if unknown.",
                     nullable: true,
                   },
-                  priceLabel: { type: Type.STRING, nullable: true },
+                  priceLabel: {
+                    type: Type.STRING,
+                    nullable: true,
+                    description:
+                      "Prefer null when amount and currency are set. Otherwise only a matching short price such as '8,800 Gold', or null.",
+                  },
                   notes: { type: Type.STRING, nullable: true },
                 },
                 required: ["tankId", "channel"],
@@ -209,7 +222,17 @@ export async function verifyOffersWithAi(
     const uniqueOffers = new Map<number, ConfirmedOffer>();
     for (const offer of parsed.offers) {
       if (!validIds.has(offer.tankId)) continue;
-      if (!uniqueOffers.has(offer.tankId)) {
+      // Gemini may still return separate tabs. Only compare like currencies.
+      const current = uniqueOffers.get(offer.tankId);
+      if (
+        !current ||
+        (offer.currency &&
+          offer.channel === current.channel &&
+          offer.currency === current.currency &&
+          offer.priceAmount != null &&
+          current.priceAmount != null &&
+          offer.priceAmount < current.priceAmount)
+      ) {
         uniqueOffers.set(offer.tankId, offer);
       }
     }

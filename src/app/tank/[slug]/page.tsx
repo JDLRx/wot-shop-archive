@@ -32,6 +32,7 @@ import {
   formatChannel,
   formatNation,
   formatRelativeDays,
+  getEffectiveLastSoldDate,
   formatTankType,
   getSiteBaseUrl,
   getTankAcquisitionInfo,
@@ -194,7 +195,9 @@ export async function generateMetadata({
       priceLabel: latest.priceLabel,
       baseGold: tank.priceGold,
     });
-    const dateStr = formatDateLong(latest.startsAt);
+    const dateStr = formatDateLong(
+      getEffectiveLastSoldDate({ ...latest, isActiveNow: isOnSaleNow })
+    );
     const channelStr = formatChannel(latest.channel);
     description = isOnSaleNow
       ? `${tank.name} (Tier ${tierRoman} ${nationLabel} ${typeLabel}) is ON SALE NOW in World of Tanks EU since ${dateStr} for ${priceInfo.summary} (${channelStr}). View full sale history & restock alerts.`
@@ -250,6 +253,12 @@ export default async function TankDetailPage({
   const typeLabel = formatTankType(tank.type);
   const latestSale = sales[0] ?? null;
 
+  const lastSoldDate = latestSale
+    ? getEffectiveLastSoldDate({ ...latestSale, isActiveNow: isOnSaleNow })
+    : null;
+  const lastSoldLabel = lastSoldDate ? formatDateLong(lastSoldDate) : "Checked every 2 hours";
+  const lastSoldRelative = lastSoldDate ? formatRelativeDays(lastSoldDate) : "Not recorded yet";
+
   const latestPrice = formatPriceText({
     priceAmount: latestSale?.priceAmount ?? null,
     currency: latestSale?.currency ?? null,
@@ -267,14 +276,14 @@ export default async function TankDetailPage({
     ? `${tank.name} is not sold in the World of Tanks EU Premium Shop. ${acquisition.howToGet}`
     : latestSale
       ? isOnSaleNow
-        ? `${tank.name} is currently on sale in World of Tanks EU (${formatChannel(latestSale.channel)}), starting ${formatDateLong(latestSale.startsAt)}${latestSale.endsAt ? ` through ${formatDateLong(latestSale.endsAt)}` : ""}.${restockCycle ? ` Historically it returns roughly every ${restockCycle.avgDays} days (${restockCycle.distinctSales} sales since ${restockCycle.sinceYear}).` : ""}`
-        : `${tank.name} was last recorded on sale in World of Tanks EU on ${formatDateLong(latestSale.startsAt)} (${formatRelativeDays(latestSale.startsAt)}) via ${formatChannel(latestSale.channel)}.${restockCycle ? ` Based on ${restockCycle.distinctSales} recorded offers since ${restockCycle.sinceYear}, it returns roughly every ${restockCycle.avgDays} days.` : ""}`
+        ? `${tank.name} is currently on sale in World of Tanks EU (${formatChannel(latestSale.channel)}), starting ${lastSoldLabel}${latestSale.endsAt ? ` through ${formatDateLong(latestSale.endsAt)}` : ""}.${restockCycle ? ` Historically it returns roughly every ${restockCycle.avgDays} days (${restockCycle.distinctSales} sales since ${restockCycle.sinceYear}).` : ""}`
+        : `${tank.name} was last recorded on sale in World of Tanks EU on ${lastSoldLabel} (${lastSoldRelative}) via ${formatChannel(latestSale.channel)}.${restockCycle ? ` Based on ${restockCycle.distinctSales} recorded offers since ${restockCycle.sinceYear}, it returns roughly every ${restockCycle.avgDays} days.` : ""}`
       : `No World of Tanks EU sale has been recorded for ${tank.name} in our archive yet. Subscribe above to be emailed when it appears.`;
 
   const faqPriceAnswer = acquisition
     ? `${tank.name} is obtained via ${acquisition.locationLabel} (${acquisition.costLabel}) rather than for EUR or Gold in the Premium Shop.`
     : latestSale
-      ? `On its most recent offer (${formatDateLong(latestSale.startsAt)}), ${tank.name} was listed at ${latestPrice.summary} via ${formatChannel(latestSale.channel)}.${tank.priceGold ? ` Its base Wargaming Encyclopedia gold value is ${tank.priceGold.toLocaleString("en-US")} Gold.` : ""}`
+      ? `On its most recent offer (${lastSoldLabel}), ${tank.name} was listed at ${latestPrice.summary} via ${formatChannel(latestSale.channel)}.${tank.priceGold ? ` Its base Wargaming Encyclopedia gold value is ${tank.priceGold.toLocaleString("en-US")} Gold.` : ""}`
       : tank.priceGold
         ? `According to the official Wargaming Encyclopedia API, ${tank.name} has a base value of ${tank.priceGold.toLocaleString("en-US")} Gold. Actual bundle prices in Gold or EUR vary by offer.`
         : `Wargaming does not publish a fixed base gold value for ${tank.name}; pricing depends on the specific Premium Shop, Auction, or special event bundle.`;
@@ -486,16 +495,12 @@ export default async function TankDetailPage({
             <CardTitle className="text-xl tabular-nums">
               {acquisition
                 ? acquisition.badgeSublabel
-                : latestSale
-                  ? formatRelativeDays(latestSale.startsAt)
-                  : "Not recorded yet"}
+                : lastSoldRelative}
             </CardTitle>
             <p className="text-xs text-muted-foreground">
               {acquisition
                 ? acquisition.locationLabel
-                : latestSale
-                  ? formatDateLong(latestSale.startsAt)
-                  : "Checked every 2 hours"}
+                : lastSoldLabel}
             </p>
           </CardHeader>
         </Card>
