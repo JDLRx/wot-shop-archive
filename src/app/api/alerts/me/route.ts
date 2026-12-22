@@ -9,6 +9,7 @@ import {
 } from "@/lib/cookies";
 import { slugifyTankName } from "@/lib/normalize";
 import { syncTankWatchersCount } from "@/lib/queries";
+import { withWebsiteTankImages } from "@/lib/tank-images";
 import {
   ALERT_SESSION_COOKIE_NAME,
   getAlertSessionCookieOptions,
@@ -76,7 +77,7 @@ export async function GET() {
     )
     .orderBy(desc(subscriptions.createdAt));
 
-  const items: ManagedAlertItem[] = rows.map((r) => ({
+  const items: ManagedAlertItem[] = (await withWebsiteTankImages(rows)).map((r) => ({
     tankId: r.tankId,
     name: r.name,
     tier: r.tier,

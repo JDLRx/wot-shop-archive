@@ -24,7 +24,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatNation, formatTankType, TIER_ROMAN } from "@/lib/normalize";
+import { formatNation, formatTankType, getTankImagePath, TIER_ROMAN } from "@/lib/normalize";
 
 interface ManagedAlertItem {
   tankId: number;
@@ -346,7 +346,7 @@ export function ManageAlertsButton() {
                         {item.bigIcon ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
-                            src={item.bigIcon}
+                            src={getTankImagePath(item.bigIcon)}
                             alt={item.name}
                             width={52}
                             height={32}

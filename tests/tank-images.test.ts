@@ -1,18 +1,29 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BlobNotFoundError } from "@vercel/blob";
 import { GET } from "@/app/api/tank-images/[filename]/route";
 import { POST as syncOffers } from "@/app/api/cron/sync-tank-images/route";
 import { sendSaleAlertEmail, sendVerificationEmail } from "@/lib/email";
-import { getHostedTankImageUrl, syncTankImages } from "@/lib/tank-images";
+import { getHostedTankImageUrl, syncTankImages, withWebsiteTankImages } from "@/lib/tank-images";
+import { getTankBySlug, getTankDetail, getTanksWithSales } from "@/lib/queries";
+import { GET as getManagedAlerts } from "@/app/api/alerts/me/route";
+import TankOpenGraphImage from "@/app/tank/[slug]/opengraph-image";
+import HomePage from "@/app/page";
+import TankDetailPage from "@/app/tank/[slug]/page";
 
-const mocks = vi.hoisted(() => ({ sendMail: vi.fn(), get: vi.fn(), head: vi.fn(), list: vi.fn(), put: vi.fn(), db: vi.fn() }));
+const mocks = vi.hoisted(() => ({ sendMail: vi.fn(), get: vi.fn(), head: vi.fn(), list: vi.fn(), put: vi.fn(), db: vi.fn(), cached: vi.fn(), session: vi.fn(), og: vi.fn() }));
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail: mocks.sendMail }) } }));
 vi.mock("@vercel/blob", async (original) => ({
   ...(await original<typeof import("@vercel/blob")>()), get: mocks.get, head: mocks.head, list: mocks.list, put: mocks.put,
 }));
 vi.mock("@/db", async () => ({ ...(await import("@/db/schema")), getDb: mocks.db, isDatabaseConfigured: () => true }));
+vi.mock("next/cache", () => ({ unstable_cache: (_fn: unknown, key: string[]) => (...args: unknown[]) => mocks.cached(key[0], ...args) }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "fixture-session" }) }) }));
+vi.mock("@/lib/session", async (original) => ({ ...(await original<typeof import("@/lib/session")>()), verifyAlertSessionToken: mocks.session }));
+vi.mock("next/og", () => ({ ImageResponse: class { constructor(element: React.ReactElement) { mocks.og(element); } } }));
 
 const baseUrl = "https://wotalerts.com";
 const tankId = 123;
@@ -23,6 +34,13 @@ const png = readFileSync(process.env.TANK_IMAGE_TEST_FIXTURE || "public/favicon-
 const sha = createHash("sha256").update(png).digest("hex");
 const registryPath = "tank-images/registry.json";
 const files = new Map<string, { bytes: Buffer; type: string; etag: string }>();
+let fixtureToken = "";
+let testNumber = 0;
+
+function immutableFilename(hash = sha) {
+  const signature = createHmac("sha256", fixtureToken).update(`wotalerts-tank-image:${hash}`).digest("hex").slice(0, 32);
+  return `${hash}-${signature}.png`;
+}
 
 function pngResponse(bytes = png) {
   return new Response(new Uint8Array(bytes), { headers: { "Content-Type": "image/png" } });
@@ -44,7 +62,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   files.clear();
   vi.stubEnv("NEXT_PUBLIC_APP_URL", baseUrl);
-  vi.stubEnv("BLOB_READ_WRITE_TOKEN", "fixture-only");
+  fixtureToken = `fixture-only-${++testNumber}`;
+  vi.stubEnv("BLOB_READ_WRITE_TOKEN", fixtureToken);
   vi.stubEnv("SMTP_USER", "fixture");
   vi.stubEnv("SMTP_PASS", "fixture");
   vi.stubEnv("CRON_SECRET", "fixture-cron");
@@ -59,7 +78,7 @@ beforeEach(() => {
     return { size: file.bytes.length };
   });
   mocks.list.mockImplementation(async ({ prefix }: { prefix: string }) => ({
-    blobs: [...files].filter(([path]) => path.startsWith(prefix)).map(([pathname, file]) => ({ pathname, size: file.bytes.length })),
+    blobs: [...files].filter(([path]) => path.startsWith(prefix)).map(([pathname, file]) => ({ pathname, size: file.bytes.length, uploadedAt: new Date() })),
     hasMore: false,
   }));
   mocks.put.mockImplementation(async (path: string, value: string | Buffer, options: { contentType: string; ifMatch?: string; allowOverwrite?: boolean; access: string }) => {
@@ -91,6 +110,146 @@ it("stores immutable PNG bytes and records their tank, source, checksum and size
   expect(response.headers.get("content-type")).toBe("image/png");
   expect(Buffer.from(await response.arrayBuffer())).toEqual(png);
   expect(fetch).toHaveBeenCalledTimes(1); // Delivery reads only Blob.
+});
+
+it("maps website catalog images in one registry read and serves immutable URLs without another registry lookup", async () => {
+  await syncTankImages([tank, { ...tank, tankId: 456 }]);
+  mocks.get.mockClear();
+  vi.mocked(fetch).mockClear();
+  const [first, second, missing] = await withWebsiteTankImages([tank, { ...tank, tankId: 456 }, { tankId: 789, bigIcon: null }]);
+  const expected = `${baseUrl}/api/tank-images/${immutableFilename()}`;
+  expect(first.bigIcon).toBe(expected);
+  expect(second.bigIcon).toBe(expected);
+  expect(missing.bigIcon).toBeNull();
+  expect(tank.bigIcon).toBe(source);
+  expect(mocks.get).toHaveBeenCalledTimes(1);
+  mocks.get.mockClear();
+  const response = await requestImage(immutableFilename());
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Cache-Control")).toBe("public, max-age=31536000, s-maxage=31536000, immutable");
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(png);
+  expect(mocks.get).toHaveBeenCalledTimes(1);
+  expect(mocks.get).toHaveBeenCalledWith(`tank-images/files/${sha}.png`, expect.objectContaining({ access: "private" }));
+  expect(fetch).not.toHaveBeenCalled();
+  mocks.get.mockClear();
+  expect((await requestImage(`${"a".repeat(64)}-${"b".repeat(32)}.png`)).status).toBe(404);
+  expect((await requestImage(`${sha}.png`)).status).toBe(404);
+  expect(mocks.get).not.toHaveBeenCalled();
+  const filename = immutableFilename();
+  const redirect = await GET(new Request(`${baseUrl}/api/tank-images/${filename}?tracking=1`), { params: Promise.resolve({ filename }) });
+  expect(redirect.status).toBe(308);
+  expect(redirect.headers.get("location")).toBe(`/api/tank-images/${filename}`);
+  expect(mocks.get).not.toHaveBeenCalled();
+});
+
+it("refreshes the website registry when the CDN has an older version", async () => {
+  await syncTankImages([tank]);
+  mocks.get.mockClear();
+  mocks.get.mockResolvedValueOnce(null);
+  expect((await withWebsiteTankImages([tank]))[0].bigIcon).toBe(`${baseUrl}/api/tank-images/${immutableFilename()}`);
+  expect(mocks.get).toHaveBeenNthCalledWith(1, registryPath, expect.objectContaining({ useCache: true }));
+  expect(mocks.get).toHaveBeenNthCalledWith(2, registryPath, expect.objectContaining({ useCache: false }));
+});
+
+it("coalesces concurrent registry lookups, reuses them for repeated requests, and falls back to stable URLs for new tanks", async () => {
+  await syncTankImages([tank]);
+  mocks.get.mockClear();
+  const [first, second] = await Promise.all([withWebsiteTankImages([tank]), withWebsiteTankImages([tank])]);
+  expect(first).toEqual(second);
+  expect(mocks.get).toHaveBeenCalledTimes(1);
+  for (let i = 0; i < 10; i++) {
+    expect((await withWebsiteTankImages([tank]))[0].bigIcon).toBe(first[0].bigIcon);
+  }
+  expect((await withWebsiteTankImages([{ ...tank, tankId: 456 }]))[0].bigIcon).toBe(`${baseUrl}/api/tank-images/456.png`);
+  expect(mocks.get).toHaveBeenCalledTimes(1);
+});
+
+it("keeps existing website images available during a temporary registry failure and retries after a minute", async () => {
+  await syncTankImages([tank]);
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const [original] = await withWebsiteTankImages([tank]);
+  mocks.get.mockClear();
+  clock.mockReturnValue(now + 5 * 60 * 1000 + 1);
+  mocks.get.mockRejectedValueOnce(new Error("Temporary registry failure"));
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  expect((await withWebsiteTankImages([tank]))[0]).toEqual(original);
+  expect((await withWebsiteTankImages([tank]))[0]).toEqual(original);
+  expect(mocks.get).toHaveBeenCalledTimes(1);
+  clock.mockReturnValue(now + 6 * 60 * 1000 + 2);
+  expect((await withWebsiteTankImages([tank]))[0]).toEqual(original);
+  expect(mocks.get).toHaveBeenCalledTimes(2);
+});
+
+it("invalidates previous website signatures on token rotation while keeping stable email links working", async () => {
+  await syncTankImages([tank]);
+  const [first] = await withWebsiteTankImages([tank]);
+  const filename = new URL(first.bigIcon!).pathname.split("/").at(-1)!;
+  fixtureToken += "-rotated";
+  vi.stubEnv("BLOB_READ_WRITE_TOKEN", fixtureToken);
+  mocks.get.mockClear();
+  expect((await requestImage(filename)).status).toBe(404);
+  expect(mocks.get).not.toHaveBeenCalled();
+  expect((await withWebsiteTankImages([tank]))[0].bigIcon).toBe(`${baseUrl}/api/tank-images/${immutableFilename()}`);
+  expect((await requestImage()).status).toBe(200);
+});
+
+it("uses the website image mapping for the catalog, tank details, related tanks and managed alerts", async () => {
+  const related = { ...tank, tankId: 456 };
+  await syncTankImages([tank, related]);
+  const detail = { tank, sales: [], isOnSaleNow: false };
+  mocks.cached.mockImplementation((key: string) => {
+    if (key === "tanks-with-sales") return { configured: true, tanks: [tank, related], freshness: {} };
+    if (key === "tank-detail") return detail;
+    if (key === "tank-by-slug") return { ...detail, slug: "fixture-tank", relatedTanks: [related] };
+  });
+  const expected = `${baseUrl}/api/tank-images/${immutableFilename()}`;
+  expect((await getTanksWithSales()).tanks.map(t => t.bigIcon)).toEqual([expected, expected]);
+  expect((await getTankDetail(tankId))?.tank.bigIcon).toBe(expected);
+  const page = await getTankBySlug("fixture-tank");
+  expect(page?.tank.bigIcon).toBe(expected);
+  expect(page?.relatedTanks[0].bigIcon).toBe(expected);
+  mocks.session.mockReturnValue("fixture@example.org");
+  mocks.db.mockReturnValue({ select: () => ({ from: () => ({ innerJoin: () => ({ where: () => ({ orderBy: async () => [{ ...tank, name: "Fixture", createdAt: new Date(0) }] }) }) }) }) });
+  const response = await getManagedAlerts();
+  expect(response.status).toBe(200);
+  const body = await response.json();
+  expect(body.subscriptions[0].bigIcon).toBe(expected);
+  expect(tank.bigIcon).toBe(source);
+});
+
+it("embeds the same Blob PNG in social previews without fetching the official image URL", async () => {
+  await syncTankImages([tank]);
+  vi.stubGlobal("React", React);
+  vi.mocked(fetch).mockClear();
+  mocks.cached.mockReturnValue({
+    tank: { ...tank, name: "Fixture", tier: 8, nation: "italy", type: "mediumTank", priceGold: 100 },
+    slug: "fixture", sales: [], isOnSaleNow: false, relatedTanks: [],
+  });
+  await TankOpenGraphImage({ params: Promise.resolve({ slug: "fixture" }) });
+  expect(JSON.stringify(mocks.og.mock.calls[0][0])).toContain(`data:image/png;base64,${png.toString("base64")}`);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("renders desktop and mobile catalog images and the tank page with Blob URLs", async () => {
+  await syncTankImages([tank, { ...tank, tankId: 456 }]);
+  vi.stubGlobal("React", React);
+  const displayTank = {
+    ...tank, slug: "fixture", name: "Fixture", shortName: "Fixture", tier: 8, nation: "italy",
+    type: "mediumTank", priceGold: 100, watchersCount: 0, isPremium: true, isGift: false,
+    lastSale: null, isOnSaleNow: false, saleCount: 0,
+  };
+  const related = { ...displayTank, tankId: 456, slug: "related", name: "Related" };
+  mocks.cached.mockImplementation((key: string) => key === "tanks-with-sales"
+    ? { configured: true, tanks: [displayTank], freshness: { lastCheckedAt: null, lastTankSyncAt: null } }
+    : { tank: displayTank, slug: "fixture", sales: [], isOnSaleNow: false, relatedTanks: [related] });
+  const expected = `/api/tank-images/${immutableFilename()}`;
+  const homepage = renderToStaticMarkup(await HomePage());
+  const details = renderToStaticMarkup(await TankDetailPage({ params: Promise.resolve({ slug: "fixture" }) }));
+  expect(homepage.match(new RegExp(`<img[^>]+src="${expected}"`, "g"))).toHaveLength(2);
+  expect(details.match(new RegExp(`<img[^>]+src="${expected}"`, "g"))).toHaveLength(2);
+  expect(homepage).not.toContain(source);
+  expect(details).not.toContain(source);
 });
 
 it("avoids downloads and writes when a source has not changed", async () => {
@@ -134,6 +293,31 @@ it("uploads changed content and leaves the stable URL working", async () => {
   await syncTankImages([{ ...tank, bigIcon: source.replace("2.77.0", "2.78.0") }]);
   expect(storedPngs()).toHaveLength(2);
   expect(Buffer.from(await (await requestImage()).arrayBuffer())).toEqual(changed);
+});
+
+it("caps new file writes while still registering known PNGs and retries deferred images next run", async () => {
+  await syncTankImages([tank]);
+  const changed = readFileSync("public/favicon-48x48.png");
+  const candidates = [{ ...tank, tankId: 456 }, { ...tank, tankId: 789 }];
+  vi.mocked(fetch).mockResolvedValueOnce(pngResponse(changed)).mockResolvedValueOnce(pngResponse());
+  mocks.put.mockClear();
+  const report = await syncTankImages(candidates, { verifyStored: true, maxNewFiles: 0 });
+  expect(report).toMatchObject({ updated: 1, deferred: 1, failed: 0 });
+  expect(mocks.put).toHaveBeenCalledTimes(1); // Registry only.
+  expect(registry()[456]).toBeUndefined();
+  expect(registry()[789].sha256).toBe(sha);
+  vi.mocked(fetch).mockResolvedValueOnce(pngResponse(changed));
+  expect(await syncTankImages(candidates, { verifyStored: true, maxNewFiles: 1 })).toMatchObject({ updated: 1, unchanged: 1, deferred: 0 });
+});
+
+it("defers new uploads when the actual weekly inventory reaches the rolling upload allowance", async () => {
+  mocks.list.mockResolvedValueOnce({
+    blobs: Array.from({ length: 1300 }, (_, index) => ({ pathname: `tank-images/files/old-${index}.png`, size: 1, uploadedAt: new Date() })),
+    hasMore: false,
+  });
+  const report = await syncTankImages([tank], { verifyStored: true, maxNewFiles: 100 });
+  expect(report).toMatchObject({ updated: 0, deferred: 1, failed: 0 });
+  expect(mocks.put).not.toHaveBeenCalled();
 });
 
 it("stores one copy for multiple tanks and resumes a bounded offer sync", async () => {

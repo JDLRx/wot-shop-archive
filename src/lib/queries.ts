@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { withWebsiteTankImages } from "@/lib/tank-images";
 import { unstable_cache } from "next/cache";
 import { and, asc, count, desc, eq, max, or, sql } from "drizzle-orm";
 import {
@@ -382,7 +383,8 @@ const getCachedTanksWithSales = unstable_cache(
 
 export const getTanksWithSales = cache(
   async (options?: { includeTechTree?: boolean }) => {
-    return getCachedTanksWithSales(Boolean(options?.includeTechTree));
+    const data = await getCachedTanksWithSales(Boolean(options?.includeTechTree));
+    return { ...data, tanks: await withWebsiteTankImages(data.tanks) };
   }
 );
 
@@ -456,7 +458,10 @@ const getCachedTankDetail = unstable_cache(
 );
 
 export const getTankDetail = cache(async (tankId: number) => {
-  return getCachedTankDetail(tankId);
+  const data = await getCachedTankDetail(tankId);
+  if (!data) return null;
+  const [tank] = await withWebsiteTankImages([data.tank]);
+  return { ...data, tank };
 });
 
 interface CachedPremiumTankIndex {
@@ -709,7 +714,15 @@ const getCachedTankBySlug = unstable_cache(
 
 // React.cache() deduplicates generateMetadata() + TankDetailPage() within the same request
 export const getTankBySlug = cache(async (rawSlug: string) => {
-  return getCachedTankBySlug(rawSlug.trim().toLowerCase());
+  const data = await getCachedTankBySlug(rawSlug.trim().toLowerCase());
+  if (!data) return null;
+  const images = await withWebsiteTankImages([data.tank, ...data.relatedTanks]);
+  const [tank, ...relatedTanks] = images;
+  return {
+    ...data,
+    tank: { ...data.tank, bigIcon: tank.bigIcon },
+    relatedTanks: data.relatedTanks.map((related, index) => ({ ...related, bigIcon: relatedTanks[index].bigIcon })),
+  };
 });
 
 async function fetchSitemapTanksUncached(): Promise<SitemapTankEntry[]> {

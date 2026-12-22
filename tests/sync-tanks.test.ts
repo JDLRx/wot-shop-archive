@@ -36,10 +36,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("weekly CLI audits premium and gift images after the existing catalog synchronization", async () => {
+it("weekly CLI audits all catalog images after the existing catalog synchronization", async () => {
   process.argv = ["node", "scripts/sync-tanks.ts"];
   await import("../scripts/sync-tanks");
-  await vi.waitFor(() => expect(mocks.syncImages).toHaveBeenCalledWith([premium, gift], { verifyStored: true }));
+  await vi.waitFor(() => expect(mocks.syncImages).toHaveBeenCalledWith(catalog, { verifyStored: true, maxNewFiles: 100 }));
   expect(mocks.fetchTanks).toHaveBeenCalledWith("catalog-fixture");
   expect(mocks.getDb).toHaveBeenCalledOnce();
   expect(mocks.write).toHaveBeenCalledTimes(2);
@@ -49,7 +49,7 @@ it("weekly CLI audits premium and gift images after the existing catalog synchro
 it("image-only CLI never accesses the database", async () => {
   process.argv = ["node", "scripts/sync-tanks.ts", "--images-only"];
   await import("../scripts/sync-tanks");
-  await vi.waitFor(() => expect(mocks.syncImages).toHaveBeenCalledWith([premium, gift], { verifyStored: true }));
+  await vi.waitFor(() => expect(mocks.syncImages).toHaveBeenCalledWith(catalog, { verifyStored: true }));
   expect(mocks.getDb).not.toHaveBeenCalled();
   expect(mocks.write).not.toHaveBeenCalled();
 });

@@ -36,6 +36,7 @@ import {
   selectDisplaySale,
   formatTankType,
   getSiteBaseUrl,
+  getTankImagePath,
   getTankAcquisitionInfo,
   type TankAcquisitionInfo,
   sanitizeHttpUrl,
@@ -420,7 +421,7 @@ export default async function TankDetailPage({
           {tank.bigIcon ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={tank.bigIcon}
+              src={getTankImagePath(tank.bigIcon)}
               alt={tank.name}
               width={128}
               height={80}
@@ -743,7 +744,7 @@ export default async function TankDetailPage({
                 {rel.bigIcon ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={rel.bigIcon}
+                    src={getTankImagePath(rel.bigIcon)}
                     alt={rel.name}
                     width={64}
                     height={40}

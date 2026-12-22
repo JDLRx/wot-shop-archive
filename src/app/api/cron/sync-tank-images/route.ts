@@ -17,7 +17,7 @@ export async function POST(request: Request): Promise<Response> {
     const now = new Date();
     // Reserve time for returning the response before the function's 60s limit.
     const signal = AbortSignal.timeout(45000);
-    const maxDownloads = 4;
+    const maxDownloads = 2;
     // Match the sale window rules, including the fallback for an invalid end date.
     const offeredTanks = await getDb().selectDistinct({ tankId: tanks.tankId, bigIcon: tanks.bigIcon })
       .from(tanks).innerJoin(sales, eq(sales.tankId, tanks.tankId))
@@ -29,7 +29,7 @@ export async function POST(request: Request): Promise<Response> {
       ))
       .orderBy(tanks.tankId);
     const report = await syncTankImages(offeredTanks, {
-      missingOnly: true, maxDownloads, signal,
+      missingOnly: true, maxDownloads, maxNewFiles: maxDownloads, signal,
       rotation: Math.floor(now.getTime() / (2 * 60 * 60 * 1000)) * maxDownloads,
     });
     return Response.json({ ok: report.failed === 0, ...report }, { status: report.failed ? 503 : 200 });

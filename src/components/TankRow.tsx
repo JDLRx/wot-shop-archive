@@ -19,6 +19,7 @@ import { TableCell, TableRow } from "@/components/ui/table";
 import {
   formatNation,
   formatTankType,
+  getTankImagePath,
   getTankAcquisitionInfo,
   type TankAcquisitionInfo,
   TIER_ROMAN,
@@ -109,7 +110,7 @@ export const TankRow = memo(function TankRow({
             {tank.bigIcon ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={tank.bigIcon}
+                src={getTankImagePath(tank.bigIcon)}
                 alt={tank.name}
                 width={72}
                 height={45}
@@ -440,7 +441,7 @@ export const TankMobileCard = memo(function TankMobileCard({
             {tank.bigIcon ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={tank.bigIcon}
+                src={getTankImagePath(tank.bigIcon)}
                 alt={tank.name}
                 width={64}
                 height={40}

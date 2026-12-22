@@ -7,6 +7,7 @@ import {
   TIER_ROMAN,
 } from "@/lib/normalize";
 import { getTankBySlug } from "@/lib/queries";
+import { getVerifiedWebsiteImageHash, readTankImage, readTankImageByHash } from "@/lib/tank-images";
 
 export const alt = "WoTAlerts — Tank Sale History & Restock Alerts";
 export const size = {
@@ -15,17 +16,15 @@ export const size = {
 };
 export const contentType = "image/png";
 
-async function fetchImageDataUrl(url: string | null): Promise<string | null> {
+async function fetchImageDataUrl(url: string | null, tankId: number): Promise<string | null> {
   if (!url) return null;
   try {
-    const res = await fetch(url, {
-      signal: AbortSignal.timeout(3000),
-      next: { revalidate: 86400 },
-    });
-    if (!res.ok) return null;
-    const contentTypeHeader = res.headers.get("content-type") || "image/png";
-    const buf = Buffer.from(await res.arrayBuffer());
-    return `data:${contentTypeHeader};base64,${buf.toString("base64")}`;
+    const filename = new URL(url).pathname.split("/").at(-1) ?? "";
+    const hash = getVerifiedWebsiteImageHash(filename);
+    const image = hash ? await readTankImageByHash(hash) : await readTankImage(tankId);
+    if (!image) return null;
+    const buf = Buffer.from(await new Response(image.stream).arrayBuffer());
+    return `data:image/png;base64,${buf.toString("base64")}`;
   } catch {
     return null;
   }
@@ -88,7 +87,7 @@ export default async function TankOpenGraphImage({
       })
     : null;
 
-  const tankImgDataUrl = await fetchImageDataUrl(data?.tank.bigIcon ?? null);
+  const tankImgDataUrl = data ? await fetchImageDataUrl(data.tank.bigIcon, data.tank.tankId) : null;
 
   const toastSubline = isOnSaleNow
     ? priceText

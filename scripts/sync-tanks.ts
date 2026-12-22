@@ -40,7 +40,12 @@ async function main() {
       console.log("Tank image storage is not configured; skipping image sync.");
       return;
     }
-    const report = await syncTankImages(premiumTanks, { verifyStored: true });
+    const report = await syncTankImages(allTanks, {
+      verifyStored: true,
+      // A manual image-only backfill can seed a fresh store. Scheduled jobs
+      // bound new file writes even if an upstream release changes every PNG.
+      ...(imagesOnly ? {} : { maxNewFiles: 100 }),
+    });
     console.log("Tank image sync:", report);
     if (report.failed) process.exitCode = 1;
   }

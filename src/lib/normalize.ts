@@ -627,3 +627,8 @@ export function getSiteBaseUrl(): string {
     "https://wotalerts.com"
   ).replace(/\/+$/, "");
 }
+
+/** Use the current website origin for locally hosted images, including previews. */
+export function getTankImagePath(url: string): string {
+  return url.replace(/^https?:\/\/[^/]+(?=\/api\/tank-images\/)/, "");
+}
