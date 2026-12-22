@@ -304,6 +304,7 @@ export async function POST(request: Request) {
       tankTier: tank.tier,
       tankNation: tank.nation,
       tankType: tank.type,
+      tankId: tank.tankId,
       tankBigIcon: tank.bigIcon,
       verifyToken,
       unsubscribeToken,

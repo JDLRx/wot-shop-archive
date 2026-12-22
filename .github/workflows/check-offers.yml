@@ -22,3 +22,11 @@ jobs:
             "https://wotalerts.com/api/cron/check-offers")
           echo "$response"
           echo "$response" | grep -q '"ok":true'
+      - name: Synchronize missing images for offered tanks
+        if: ${{ !cancelled() }}
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl -sS --fail-with-body --max-time 70 -X POST \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "https://wotalerts.com/api/cron/sync-tank-images"

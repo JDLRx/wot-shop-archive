@@ -62,3 +62,11 @@ In your GitHub repo → **Settings → Secrets and variables → Actions**, add:
 Once added:
 - **Sync Master Tank List** runs automatically every Monday at 04:00 UTC.
 - **Check WoT EU Tank Offers** runs automatically every 2 hours (and can be triggered manually anytime from the **Actions** tab).
+
+### Tank images (optional Vercel Blob storage)
+
+Create a **private** Vercel Blob store for WoTAlerts and set its server-side `BLOB_READ_WRITE_TOKEN` in both the Vercel project environment and GitHub Actions secrets. Use a separate store and token for preview/development when testing against Blob. Keep the token out of public environment variables.
+
+To populate the image store independently of the database, run `npm run sync:tank-images` with the Wargaming application ID and Blob token configured. The `sync:tanks` script's `--dry-run` mode fetches only the catalog and skips both database and Blob writes.
+
+The weekly catalog job checks premium/gift tank image URLs and verifies that the registered files are still in Blob. The two-hour workflow independently checks active and upcoming offers for missing images, up to four downloads per run, with a rotating queue and a 45-second time budget. PNGs are kept in `tank-images/files/` by SHA-256, with a private `tank-images/registry.json` mapping tank IDs to their latest source URL, file checksum, size and synchronization timestamp. Unchanged images are reused, and previous image versions remain stored. Email links use `/api/tank-images/<tank-id>.png` on the configured WoTAlerts domain. The image route reads from Blob storage and uses ordinary HTTP/CDN caching without the Next.js Runtime Cache.

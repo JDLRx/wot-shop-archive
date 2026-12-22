@@ -1,31 +1,16 @@
-import crypto from "crypto";
 import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { isDatabaseConfigured } from "@/db";
 import { runCheckOffers } from "@/lib/check-offers-runner";
 import { CATALOG_CACHE_TAG } from "@/lib/queries";
+import { verifyCronSecret } from "@/lib/security";
 
 export const preferredRegion = ["fra1"];
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
-function isAuthorized(request: Request): boolean {
-  const expected =
-    process.env.CRON_SECRET?.trim() || process.env.ADMIN_SECRET?.trim();
-  if (!expected) return false;
-  const authHeader = request.headers.get("authorization") ?? "";
-  const token = authHeader.startsWith("Bearer ")
-    ? authHeader.slice(7).trim()
-    : "";
-  if (!token) return false;
-  const a = Buffer.from(token, "utf8");
-  const b = Buffer.from(expected, "utf8");
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
-}
-
 export async function POST(request: Request) {
-  if (!isAuthorized(request)) {
+  if (!verifyCronSecret(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   if (!isDatabaseConfigured()) {

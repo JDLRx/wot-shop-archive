@@ -9,6 +9,9 @@ on:
 jobs:
   sync-tanks:
     runs-on: ubuntu-latest
+    concurrency:
+      group: sync-master-tanks
+      cancel-in-progress: false
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -26,4 +29,5 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           WG_APPLICATION_ID: ${{ secrets.WG_APPLICATION_ID }}
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
         run: npm run sync:tanks

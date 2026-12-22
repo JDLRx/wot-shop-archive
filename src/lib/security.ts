@@ -1,6 +1,16 @@
 import crypto from "crypto";
 export { sanitizeHttpUrl } from "@/lib/normalize";
 
+export function verifyCronSecret(request: Request): boolean {
+  const expected = process.env.CRON_SECRET?.trim() || process.env.ADMIN_SECRET?.trim();
+  const authHeader = request.headers.get("authorization") ?? "";
+  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  if (!expected || !token) return false;
+  const a = Buffer.from(token, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 /**
  * Constant-time admin secret verification using SHA-256 digests.
  * Safe against UTF-8 multi-byte length mismatches and timing/length leakage.

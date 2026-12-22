@@ -7,6 +7,7 @@ import {
   TIER_ROMAN,
 } from "@/lib/normalize";
 import { sanitizeHttpUrl } from "@/lib/security";
+import { getHostedTankImageUrl } from "@/lib/tank-images";
 
 export interface EmailMessage {
   to: string;
@@ -98,6 +99,7 @@ export async function sendVerificationEmail(params: {
   tankTier: number;
   tankNation?: string | null;
   tankType?: string | null;
+  tankId: number;
   tankBigIcon?: string | null;
   verifyToken: string;
   unsubscribeToken: string;
@@ -107,7 +109,7 @@ export async function sendVerificationEmail(params: {
   const unsubUrl = `${baseUrl}/api/unsubscribe?token=${encodeURIComponent(params.unsubscribeToken)}`;
   const tierLabel = TIER_ROMAN[params.tankTier] ?? String(params.tankTier);
   const logoUrl = `${baseUrl}/favicon-96x96.png`;
-  const tankIconUrl = sanitizeHttpUrl(params.tankBigIcon);
+  const tankIconUrl = getHostedTankImageUrl(baseUrl, params.tankId, params.tankBigIcon);
   const metaParts = [
     `Tier ${tierLabel}`,
     params.tankNation ? formatNation(params.tankNation) : null,
@@ -228,6 +230,7 @@ export async function sendSaleAlertEmail(params: {
   tankTier: number;
   tankNation?: string | null;
   tankType?: string | null;
+  tankId: number;
   tankBigIcon?: string | null;
   channel: string;
   priceLabel: string | null;
@@ -242,7 +245,7 @@ export async function sendSaleAlertEmail(params: {
   const channelLabel = formatChannel(params.channel);
   const isLootBoxes = params.channel === "loot_boxes";
   const logoUrl = `${baseUrl}/favicon-96x96.png`;
-  const tankIconUrl = sanitizeHttpUrl(params.tankBigIcon);
+  const tankIconUrl = getHostedTankImageUrl(baseUrl, params.tankId, params.tankBigIcon);
   const metaParts = [
     `Tier ${tierLabel}`,
     params.tankNation ? formatNation(params.tankNation) : null,

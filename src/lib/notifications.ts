@@ -164,6 +164,7 @@ export async function dispatchSaleNotifications(
         tankTier: tank.tier,
         tankNation: tank.nation,
         tankType: tank.type,
+        tankId: tank.tankId,
         tankBigIcon: tank.bigIcon,
         channel: sale.channel,
         priceLabel: sale.priceLabel,

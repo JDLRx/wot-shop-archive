@@ -13,6 +13,7 @@
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
     "sync:tanks": "tsx scripts/sync-tanks.ts",
+    "sync:tank-images": "tsx scripts/sync-tanks.ts --images-only",
     "check:offers": "tsx scripts/check-offers.ts",
     "backfill:history": "tsx scripts/backfill-history.ts"
   },
@@ -27,6 +28,7 @@
     "@radix-ui/react-select": "^2.4.4",
     "@radix-ui/react-slot": "^1.5.3",
     "@vercel/analytics": "^2.0.1",
+    "@vercel/blob": "^3.0.1",
     "cheerio": "^1.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

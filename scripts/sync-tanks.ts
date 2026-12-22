@@ -3,12 +3,14 @@ import { config as loadEnv } from "dotenv";
 import { sql } from "drizzle-orm";
 import { getDb, syncStatus, tanks } from "../src/db";
 import { fetchAllWargamingTanks } from "../src/lib/wargaming";
+import { isTankImageStorageConfigured, syncTankImages } from "../src/lib/tank-images";
 
 // Also load .env.local when running locally
 loadEnv({ path: ".env.local", override: false });
 
 async function main() {
   const dryRun = process.argv.includes("--dry-run");
+  const imagesOnly = process.argv.includes("--images-only");
   const appId = process.env.WG_APPLICATION_ID;
 
   if (!appId) {
@@ -20,14 +22,31 @@ async function main() {
 
   console.log("Fetching master tank list from Wargaming EU Encyclopedia API...");
   const allTanks = await fetchAllWargamingTanks(appId);
-  const premiumCount = allTanks.filter((t) => t.isPremium || t.isGift).length;
+  const premiumTanks = allTanks.filter((t) => t.isPremium || t.isGift);
+  const premiumCount = premiumTanks.length;
   console.log(
     `Fetched ${allTanks.length} vehicles (${premiumCount} premium/gift tanks).`
   );
 
   if (dryRun) {
-    console.log("--dry-run enabled; skipping database write.");
+    console.log("--dry-run enabled; skipping database and Blob writes.");
     console.log("Sample vehicles:", allTanks.slice(0, 5));
+    return;
+  }
+
+  async function synchronizeImages() {
+    if (!isTankImageStorageConfigured()) {
+      if (imagesOnly) throw new Error("BLOB_READ_WRITE_TOKEN is required for --images-only.");
+      console.log("Tank image storage is not configured; skipping image sync.");
+      return;
+    }
+    const report = await syncTankImages(premiumTanks, { verifyStored: true });
+    console.log("Tank image sync:", report);
+    if (report.failed) process.exitCode = 1;
+  }
+
+  if (imagesOnly) {
+    await synchronizeImages();
     return;
   }
 
@@ -74,6 +93,7 @@ async function main() {
     });
 
   console.log(`Synced ${allTanks.length} tanks into PostgreSQL.`);
+  await synchronizeImages();
 }
 
 main().catch((err) => {
