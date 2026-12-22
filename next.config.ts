@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { getPublicTankImageOrigin } from "./src/lib/public-tank-image-origin";
 
 const isProd = process.env.NODE_ENV === "production";
 
@@ -8,7 +9,7 @@ const contentSecurityPolicy = [
     ? "script-src 'self' 'unsafe-inline' https://va.vercel-scripts.com"
     : "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://va.vercel-scripts.com",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: https://api.worldoftanks.eu https://*.wgcdn.co",
+  ["img-src 'self' data: https://api.worldoftanks.eu https://*.wgcdn.co", getPublicTankImageOrigin()].filter(Boolean).join(" "),
   "font-src 'self' data:",
   "connect-src 'self' https://vitals.vercel-insights.com",
   "object-src 'none'",

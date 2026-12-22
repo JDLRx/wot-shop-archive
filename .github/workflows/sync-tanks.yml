@@ -26,8 +26,17 @@ jobs:
         run: npm ci
 
       - name: Sync tanks from Wargaming EU Encyclopedia API
+        id: tank-sync
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           WG_APPLICATION_ID: ${{ secrets.WG_APPLICATION_ID }}
           BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
         run: npm run sync:tanks
+      - name: Invalidate changed catalog metadata
+        if: ${{ !cancelled() && steps.tank-sync.outputs.catalog_changed == 'true' }}
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl -sS --fail-with-body --retry 3 --retry-all-errors --max-time 30 -X POST \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "https://wotalerts.com/api/cron/invalidate-catalog?kind=metadata"

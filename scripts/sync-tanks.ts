@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { config as loadEnv } from "dotenv";
 import { sql } from "drizzle-orm";
+import { appendFileSync } from "node:fs";
 import { getDb, syncStatus, tanks } from "../src/db";
 import { fetchAllWargamingTanks } from "../src/lib/wargaming";
 import { isTankImageStorageConfigured, syncTankImages } from "../src/lib/tank-images";
@@ -34,6 +35,7 @@ async function main() {
     return;
   }
 
+  let catalogChanged = false;
   async function synchronizeImages() {
     if (!isTankImageStorageConfigured()) {
       if (imagesOnly) throw new Error("BLOB_READ_WRITE_TOKEN is required for --images-only.");
@@ -47,58 +49,76 @@ async function main() {
       ...(imagesOnly ? {} : { maxNewFiles: 100 }),
     });
     console.log("Tank image sync:", report);
+    if (report.updated) catalogChanged = true;
     if (report.failed) process.exitCode = 1;
   }
 
-  if (imagesOnly) {
-    await synchronizeImages();
-    return;
-  }
+  try {
+    if (imagesOnly) {
+      await synchronizeImages();
+      return;
+    }
 
-  const db = getDb();
-  const batchSize = 100;
+    const db = getDb();
+    const batchSize = 100;
+    for (let i = 0; i < allTanks.length; i += batchSize) {
+      const batch = allTanks.slice(i, i + batchSize);
+      const changed = await db
+        .insert(tanks)
+        .values(batch)
+        .onConflictDoUpdate({
+          target: tanks.tankId,
+          set: {
+            name: sql`excluded.name`,
+            shortName: sql`excluded.short_name`,
+            normalizedName: sql`excluded.normalized_name`,
+            tier: sql`excluded.tier`,
+            nation: sql`excluded.nation`,
+            type: sql`excluded.type`,
+            isPremium: sql`excluded.is_premium`,
+            isGift: sql`excluded.is_gift`,
+            priceGold: sql`excluded.price_gold`,
+            bigIcon: sql`excluded.big_icon`,
+            contourIcon: sql`excluded.contour_icon`,
+            updatedAt: sql`excluded.updated_at`,
+          },
+          // Avoid rewriting every row (and changing sitemap lastModified)
+          // during an unchanged weekly sync.
+          setWhere: sql`(
+          ${tanks.name}, ${tanks.shortName}, ${tanks.normalizedName}, ${tanks.tier},
+          ${tanks.nation}, ${tanks.type}, ${tanks.isPremium}, ${tanks.isGift},
+          ${tanks.priceGold}, ${tanks.bigIcon}, ${tanks.contourIcon}
+        ) IS DISTINCT FROM (
+          excluded.name, excluded.short_name, excluded.normalized_name, excluded.tier,
+          excluded.nation, excluded.type, excluded.is_premium, excluded.is_gift,
+          excluded.price_gold, excluded.big_icon, excluded.contour_icon
+        )`,
+        }).returning({ tankId: tanks.tankId });
+      if (changed.length) catalogChanged = true;
+    }
 
-  for (let i = 0; i < allTanks.length; i += batchSize) {
-    const batch = allTanks.slice(i, i + batchSize);
     await db
-      .insert(tanks)
-      .values(batch)
-      .onConflictDoUpdate({
-        target: tanks.tankId,
-        set: {
-          name: sql`excluded.name`,
-          shortName: sql`excluded.short_name`,
-          normalizedName: sql`excluded.normalized_name`,
-          tier: sql`excluded.tier`,
-          nation: sql`excluded.nation`,
-          type: sql`excluded.type`,
-          isPremium: sql`excluded.is_premium`,
-          isGift: sql`excluded.is_gift`,
-          priceGold: sql`excluded.price_gold`,
-          bigIcon: sql`excluded.big_icon`,
-          contourIcon: sql`excluded.contour_icon`,
-          updatedAt: sql`excluded.updated_at`,
-        },
-      });
-  }
-
-  await db
-    .insert(syncStatus)
-    .values({
-      key: "tank_sync",
-      lastRunAt: new Date(),
-      summary: `Synced ${allTanks.length} vehicles (${premiumCount} premium/gift).`,
-    })
-    .onConflictDoUpdate({
-      target: syncStatus.key,
-      set: {
+      .insert(syncStatus)
+      .values({
+        key: "tank_sync",
         lastRunAt: new Date(),
         summary: `Synced ${allTanks.length} vehicles (${premiumCount} premium/gift).`,
-      },
-    });
+      })
+      .onConflictDoUpdate({
+        target: syncStatus.key,
+        set: {
+          lastRunAt: new Date(),
+          summary: `Synced ${allTanks.length} vehicles (${premiumCount} premium/gift).`,
+        },
+      });
 
-  console.log(`Synced ${allTanks.length} tanks into PostgreSQL.`);
-  await synchronizeImages();
+    console.log(`Synced ${allTanks.length} tanks into PostgreSQL.`);
+    await synchronizeImages();
+  } finally {
+    if (process.env.GITHUB_OUTPUT) {
+      appendFileSync(process.env.GITHUB_OUTPUT, `catalog_changed=${catalogChanged}\n`);
+    }
+  }
 }
 
 main().catch((err) => {

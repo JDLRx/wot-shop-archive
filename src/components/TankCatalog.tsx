@@ -42,6 +42,7 @@ import {
   notifyAlertsChanged,
   openManageAlertsModal,
 } from "@/components/ManageAlertsButton";
+import { mutateAlertSession, readCurrentAlertSession } from "@/lib/alert-session-client";
 import {
   TankMobileCard,
   TankRow,
@@ -565,23 +566,12 @@ export function TankCatalog({
   );
 
   const refreshVerifiedSession = useCallback(async () => {
-    try {
-      const res = await fetch("/api/alerts/me", { cache: "no-store" });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.verified && data.email) {
-        setVerifiedEmail(data.email);
-        const ids = Array.isArray(data.subscriptions)
-          ? data.subscriptions.map((s: { tankId: number }) => s.tankId)
-          : [];
-        setSubscribedIds(new Set(ids));
-      } else {
-        setVerifiedEmail(null);
-        setSubscribedIds(new Set(readSubscribedFromBrowser()));
-      }
-    } catch {
-      // Fall back silently to cookie state
-    }
+    const data = await readCurrentAlertSession();
+    setVerifiedEmail(data.email);
+    const ids = data.verified && Array.isArray(data.subscriptions)
+      ? data.subscriptions.map((item) => item.tankId)
+      : readSubscribedFromBrowser();
+    setSubscribedIds(new Set(ids));
   }, []);
 
   useEffect(() => {
@@ -780,7 +770,11 @@ export function TankCatalog({
   } | null>(null);
 
   // Sale history dialog state + client cache so re-opening a tank is instant
-  const historyCacheRef = useRef<Map<number, TankHistoryEntry[]>>(new Map());
+  const historyCacheRef = useRef(new Map<number, {
+    expiresAt: number;
+    promise: Promise<TankHistoryEntry[]>;
+  }>());
+  const historyRequestRef = useRef(0);
   const [historyTank, setHistoryTank] = useState<TankWithSaleSummary | null>(
     null
   );
@@ -1019,26 +1013,36 @@ export function TankCatalog({
   }
 
   const handleOpenHistory = useCallback(async (tank: TankWithSaleSummary) => {
+    const requestId = ++historyRequestRef.current;
     setHistoryTank(tank);
-    const cached = historyCacheRef.current.get(tank.tankId);
-    if (cached) {
-      setHistoryRows(cached);
-      setHistoryLoading(false);
-      return;
-    }
-
     setHistoryRows([]);
     setHistoryLoading(true);
-    try {
-      const res = await fetch(`/api/tanks/${tank.tankId}`);
-      if (res.ok) {
+    let cached = historyCacheRef.current.get(tank.tankId);
+    if (!cached || cached.expiresAt <= Date.now()) {
+      const promise = (async () => {
+        const res = await fetch(`/api/tanks/${tank.tankId}`);
+        if (!res.ok) throw new Error("Could not load tank history");
         const data = await res.json();
-        const rows: TankHistoryEntry[] = data.sales ?? [];
-        historyCacheRef.current.set(tank.tankId, rows);
-        setHistoryRows(rows);
-      }
+        return (data.sales ?? []) as TankHistoryEntry[];
+      })();
+      const entry = { expiresAt: Infinity, promise };
+      historyCacheRef.current.set(tank.tankId, entry);
+      void promise.then(() => {
+        entry.expiresAt = Date.now() + 5 * 60 * 1000;
+      }, () => {
+        if (historyCacheRef.current.get(tank.tankId) === entry) {
+          historyCacheRef.current.delete(tank.tankId);
+        }
+      });
+      cached = entry;
+    }
+    try {
+      const rows = await cached.promise;
+      if (requestId === historyRequestRef.current) setHistoryRows(rows);
+    } catch {
+      // Failed requests are evicted so opening the history again can retry.
     } finally {
-      setHistoryLoading(false);
+      if (requestId === historyRequestRef.current) setHistoryLoading(false);
     }
   }, []);
 
@@ -1047,7 +1051,7 @@ export function TankCatalog({
       setRemovingActiveAlert(true);
       setBusyTankIds((prev) => new Set([...prev, tankId]));
       try {
-        const res = await fetch("/api/alerts/me", {
+        const res = await mutateAlertSession("/api/alerts/me", {
           method: "DELETE",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ tankId }),
@@ -1098,7 +1102,7 @@ export function TankCatalog({
       if (verifiedEmail && !subscribedIds.has(tank.tankId)) {
         setBusyTankIds((prev) => new Set([...prev, tank.tankId]));
         try {
-          const res = await fetch("/api/subscribe", {
+          const res = await mutateAlertSession("/api/subscribe", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ tankId: tank.tankId }),
@@ -1165,7 +1169,7 @@ export function TankCatalog({
     setSubFeedback(null);
 
     try {
-      const res = await fetch("/api/subscribe", {
+      const res = await mutateAlertSession("/api/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: trimmedEmail, tankId: subscribeTank.tankId }),
@@ -2463,7 +2467,7 @@ npm run check:offers`}
                   className="h-7 px-2.5 text-xs"
                   asChild
                 >
-                  <Link href={`/tank/${historyTank.slug}`}>
+                  <Link href={`/tank/${historyTank.slug}`} prefetch={false}>
                     Full Tank Page
                     <ExternalLink className="h-3 w-3" />
                   </Link>

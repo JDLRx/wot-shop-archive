@@ -1,8 +1,8 @@
-import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { isDatabaseConfigured } from "@/db";
 import { runCheckOffers } from "@/lib/check-offers-runner";
-import { CATALOG_CACHE_TAG } from "@/lib/queries";
+import { invalidateTankSales } from "@/lib/catalog-cache";
+import { OfferCheckBusyError, withOfferCheckLease } from "@/lib/offer-check-lease";
 import { verifyCronSecret } from "@/lib/security";
 
 export const preferredRegion = ["fra1"];
@@ -25,10 +25,19 @@ export async function POST(request: Request) {
     const dryRun = url.searchParams.get("dryRun") === "1";
     const forceAll = url.searchParams.get("force") === "1";
 
-    const report = await runCheckOffers({ dryRun, forceAll });
-    if (!dryRun && report.totalNewSales > 0) {
-      revalidateTag(CATALOG_CACHE_TAG);
+    if (!dryRun && process.env.OFFER_CHECK_EXECUTION === "github") {
+      return NextResponse.json({ error: "Offer checks are configured to run in GitHub Actions." }, { status: 409 });
     }
+    const changed = new Set<number>();
+    const run = () => runCheckOffers({ dryRun, forceAll, onSaleRecorded: (id) => changed.add(id) });
+    const report = await (async () => {
+      try {
+        return await (dryRun ? run() : withOfferCheckLease(run));
+      } finally {
+        // Even a partially unsuccessful run can have committed sales.
+        if (!dryRun) invalidateTankSales(changed);
+      }
+    })();
 
     if (report.rssError !== null) {
       return NextResponse.json({ ok: false, ...report }, { status: 503 });
@@ -40,6 +49,9 @@ export async function POST(request: Request) {
       ...report,
     });
   } catch (err) {
+    if (err instanceof OfferCheckBusyError) {
+      return NextResponse.json({ error: err.message }, { status: 409 });
+    }
     console.error("Cron check-offers failed:", err);
     return NextResponse.json(
       {

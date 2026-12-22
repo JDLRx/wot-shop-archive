@@ -26,7 +26,7 @@ beforeEach(() => {
   mocks.fetchTanks.mockResolvedValue(catalog);
   mocks.storageConfigured.mockReturnValue(true);
   mocks.syncImages.mockResolvedValue({ updated: 2, unchanged: 0, failed: 0, skipped: 0, deferred: 0 });
-  mocks.write.mockResolvedValue([]);
+  mocks.write.mockReturnValue({ returning: async () => [] });
   mocks.getDb.mockReturnValue({ insert: () => ({ values: () => ({ onConflictDoUpdate: mocks.write }) }) });
 });
 

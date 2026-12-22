@@ -8,15 +8,17 @@ import {
   parseOfferArticleHtml,
 } from "@/lib/rss-parser";
 import { sendEmail } from "@/lib/email";
+import { GET as history } from "@/app/api/tanks/[tankId]/route";
 import TankOpenGraphImage from "@/app/tank/[slug]/opengraph-image";
 
 const mocks = vi.hoisted(() => ({
   transport: vi.fn(),
   getTankBySlug: vi.fn(),
+  getTankDetail: vi.fn(),
   image: vi.fn(),
 }));
 vi.mock("nodemailer", () => ({ default: { createTransport: mocks.transport } }));
-vi.mock("@/lib/queries", () => ({ getTankBySlug: mocks.getTankBySlug }));
+vi.mock("@/lib/queries", () => ({ getTankBySlug: mocks.getTankBySlug, getTankDetail: mocks.getTankDetail }));
 vi.mock("next/og", () => ({ ImageResponse: class {
   constructor(element: React.ReactElement) { mocks.image(element); }
 } }));
@@ -96,4 +98,23 @@ it("shows the active price in share previews ahead of a future offer", async () 
   const image = JSON.stringify(mocks.image.mock.calls[0][0]);
   expect(image).toContain("Active price");
   expect(image).not.toContain("Future price");
+});
+
+it("returns a cheap 404 without rendering a PNG for an unknown tank", async () => {
+  mocks.image.mockClear();
+  mocks.getTankBySlug.mockResolvedValueOnce(null);
+  const response = await TankOpenGraphImage({ params: Promise.resolve({ slug: "missing" }) });
+  expect(response.status).toBe(404);
+  expect(response.body).toBeNull();
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(mocks.image).not.toHaveBeenCalled();
+});
+
+it("rejects out-of-range database IDs and lets ISR retry transient failures", async () => {
+  const request = (tankId: string) => history(new Request("https://example.org"), { params: Promise.resolve({ tankId }) });
+  expect((await request("2147483648")).status).toBe(400);
+  expect(mocks.getTankDetail).not.toHaveBeenCalled();
+  mocks.getTankDetail.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ sales: [] });
+  await expect(request("1")).rejects.toThrow("offline");
+  expect((await request("1")).status).toBe(200);
 });

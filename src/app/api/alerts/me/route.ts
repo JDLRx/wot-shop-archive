@@ -41,7 +41,7 @@ export async function GET() {
       verified: false,
       email: null,
       subscriptions: [],
-    });
+    }, { headers: { "Cache-Control": "private, no-store" } });
   }
 
   const cookieStore = await cookies();
@@ -52,7 +52,7 @@ export async function GET() {
   if (!sessionEmail) {
     return NextResponse.json(
       { verified: false, email: null, subscriptions: [] },
-      { headers: { "Cache-Control": "no-store" } }
+      { headers: { "Cache-Control": "private, no-store" } }
     );
   }
 
@@ -94,7 +94,7 @@ export async function GET() {
       email: sessionEmail,
       subscriptions: items,
     },
-    { headers: { "Cache-Control": "no-store" } }
+    { headers: { "Cache-Control": "private, no-store" } }
   );
 
   // Keep the client-readable subscribed tank IDs cookie strictly synced with Neon

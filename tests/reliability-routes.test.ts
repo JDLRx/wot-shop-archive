@@ -6,6 +6,8 @@ import { GET as confirm } from "@/app/api/confirm/route";
 import { POST as manage } from "@/app/api/alerts/manage-link/route";
 import { POST as cron } from "@/app/api/cron/check-offers/route";
 import { runCheckOffers } from "@/lib/check-offers-runner";
+import { POST as invalidateCatalog } from "@/app/api/cron/invalidate-catalog/route";
+import { revalidateTag } from "next/cache";
 
 const mocks = vi.hoisted(() => ({
   db: vi.fn(),
@@ -16,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   rss: vi.fn(),
   article: vi.fn(),
   generate: vi.fn(),
+  leaseBusy: false,
 }));
 
 vi.mock("@/db", async () => ({
@@ -65,12 +68,17 @@ beforeEach(() => {
   vi.stubEnv("CRON_SECRET", "test-secret");
   vi.stubEnv("SESSION_SECRET", "test-session");
   vi.stubEnv("GEMINI_API_KEY", "");
+  vi.stubEnv("OFFER_CHECK_EXECUTION", "");
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "log").mockImplementation(() => {});
   queries.length = rows.length = 0;
+  mocks.leaseBusy = false;
   mocks.db.mockReturnValue(drizzle(async (sql, args) => {
     queries.push({ sql, args });
+    if (args.includes("offer_check_lease")) {
+      return { rows: sql.startsWith("insert") && !mocks.leaseBusy ? [["offer_check_lease"]] : [] };
+    }
     return { rows: rows.shift() ?? [] };
   }));
   mocks.configured.mockReturnValue(true);
@@ -203,16 +211,70 @@ it.each([false, true])("returns 503 and still runs recovery on RSS failure, due=
   });
   expect(mocks.article).toHaveBeenCalledTimes(Number(due));
   expect(mocks.pending).toHaveBeenCalledWith(now);
-  expect(queries.some((q) => q.sql.includes("sync_status"))).toBe(false);
+  expect(queries.some((q) => q.args.includes("offers_check"))).toBe(false);
 });
 
 it("updates successful cron health and prunes only stale unverified issues", async () => {
   const response = await cron(request({}));
   expect(await response.json()).toMatchObject({ ok: true, rssError: null });
-  expect(queries.some((q) => q.sql.includes("sync_status"))).toBe(true);
+  expect(queries.some((q) => q.args.includes("offers_check"))).toBe(true);
   const prune = queries.find((q) => q.sql.startsWith('delete from "subscriptions"'))!;
   expect(prune.sql).toMatch(/"verified" = .*coalesce\(.*"last_verification_sent_at", .*"created_at"\) < /);
   expect(prune.args).toEqual([false, cutoff]);
+  expect(revalidateTag).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("invalidates a committed sale even if notification recovery fails: %s", async (fails) => {
+  vi.stubEnv("GEMINI_API_KEY", "fixture");
+  mocks.rss.mockResolvedValueOnce([item]);
+  mocks.article.mockResolvedValueOnce({
+    status: 200, finalUrl: url, html: "<article><h1>Lowe offer</h1><p>Buy Lowe in the premium shop.</p></article>",
+  });
+  mocks.generate.mockResolvedValueOnce({ text: JSON.stringify({
+    isTankSale: true, summary: "Lowe sale", offers: [{ tankId: 1, channel: "premium_shop", priceAmount: 12, currency: "EUR", priceLabel: null }],
+  }) });
+  rows.push([], [], [tank], [[7]]);
+  if (fails) mocks.pending.mockRejectedValueOnce(new Error("Fixture delivery failure"));
+  const response = await cron(request({}));
+  expect(response.status).toBe(fails ? 500 : 200);
+  if (!fails) expect(await response.json()).toMatchObject({ totalNewSales: 1, changedTankIds: [1] });
+  expect(vi.mocked(revalidateTag).mock.calls).toEqual([["tank-sales:1"], ["catalog"]]);
+});
+
+it("prevents simultaneous offer checks and disables the old hosted scanner in offload mode", async () => {
+  mocks.leaseBusy = true;
+  expect((await cron(request({}))).status).toBe(409);
+  expect(mocks.rss).not.toHaveBeenCalled();
+  vi.stubEnv("OFFER_CHECK_EXECUTION", "github");
+  const count = queries.length;
+  expect((await cron(request({}))).status).toBe(409);
+  expect(queries).toHaveLength(count);
+  expect(mocks.rss).not.toHaveBeenCalled();
+});
+
+it("authenticates and validates invalidation callbacks and targets only changed tank IDs", async () => {
+  expect((await invalidateCatalog(new Request("https://example.org/api", { method: "POST" }))).status).toBe(401);
+  const callback = (body: object) => new Request("https://example.org/api?kind=tanks", {
+    method: "POST", headers: { authorization: "Bearer test-secret" }, body: JSON.stringify(body),
+  });
+  expect((await invalidateCatalog(callback({ tankIds: [0] }))).status).toBe(400);
+  expect(revalidateTag).not.toHaveBeenCalled();
+  expect((await invalidateCatalog(callback({ tankIds: [1, 1, 2] }))).status).toBe(200);
+  expect(vi.mocked(revalidateTag).mock.calls).toEqual([["tank-sales:1"], ["tank-sales:2"], ["catalog"]]);
+});
+
+it("recovers committed offloaded sales using a durable watermark and advances only after invalidation", async () => {
+  rows.push([[old]], [[1], [2]]);
+  const callback = request({});
+  expect((await invalidateCatalog(callback)).status).toBe(200);
+  expect(vi.mocked(revalidateTag).mock.calls).toEqual([["tank-sales:1"], ["tank-sales:2"], ["catalog"]]);
+  expect(queries[1].sql).toContain('"sales"."created_at"');
+  expect(queries[2].args).toContain("offer_cache_invalidation");
+  vi.mocked(revalidateTag).mockImplementationOnce(() => { throw new Error("temporary cache failure"); });
+  const count = queries.length;
+  rows.push([[old]], [[1]]);
+  expect((await invalidateCatalog(request({}))).status).toBe(503);
+  expect(queries).toHaveLength(count + 2);
 });
 
 it.each([0, 1, 2, 3])("retries degraded Gemini verification after %i failures", async (attempt) => {

@@ -31,6 +31,7 @@ import {
   SUBSCRIBED_COOKIE_NAME,
 } from "@/lib/cookies";
 import { TIER_ROMAN } from "@/lib/normalize";
+import { mutateAlertSession, readCurrentAlertSession } from "@/lib/alert-session-client";
 
 interface TankSubscribeFormProps {
   tankId: number;
@@ -86,23 +87,13 @@ export function TankSubscribeForm({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const syncSession = useCallback(async () => {
-    try {
-      const res = await fetch("/api/alerts/me", { cache: "no-store" });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.verified && data.email) {
-        setVerifiedEmail(data.email);
-        const ids: number[] = Array.isArray(data.subscriptions)
-          ? data.subscriptions.map((s: { tankId: number }) => s.tankId)
-          : [];
-        setIsSubscribed(ids.includes(tankId));
-      } else {
-        setVerifiedEmail(null);
-        setIsSubscribed(readSubscribedFromBrowser().includes(tankId));
-      }
-    } catch {
-      // Fall back to cookie
-    }
+    const data = await readCurrentAlertSession();
+    setVerifiedEmail(data.email);
+    const ids = data.verified && Array.isArray(data.subscriptions)
+      ? data.subscriptions.map((item) => item.tankId)
+      : readSubscribedFromBrowser();
+    setIsSubscribed(ids.includes(tankId));
+    if (!data.verified) setJustActivated(false);
   }, [tankId]);
 
   useEffect(() => {
@@ -129,7 +120,7 @@ export function TankSubscribeForm({
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const res = await fetch("/api/subscribe", {
+      const res = await mutateAlertSession("/api/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tankId }),
@@ -153,7 +144,7 @@ export function TankSubscribeForm({
     setRemoving(true);
     setErrorMsg(null);
     try {
-      const res = await fetch("/api/alerts/me", {
+      const res = await mutateAlertSession("/api/alerts/me", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tankId }),
@@ -181,7 +172,7 @@ export function TankSubscribeForm({
     setPendingConfirm(null);
 
     try {
-      const res = await fetch("/api/subscribe", {
+      const res = await mutateAlertSession("/api/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: trimmedEmail, tankId }),

@@ -84,6 +84,7 @@ export interface CheckOffersRunReport {
   dueRetryCount: number;
   exhaustedRetries: number;
   totalNewSales: number;
+  changedTankIds: number[];
   pendingNotificationRuns: DispatchSummary[];
   scanned: ScannedArticleReport[];
 }
@@ -150,6 +151,7 @@ export async function runCheckOffers(options?: {
   dryRun?: boolean;
   forceAll?: boolean;
   now?: Date;
+  onSaleRecorded?: (tankId: number) => void;
 }): Promise<CheckOffersRunReport> {
   const dryRun = options?.dryRun ?? false;
   const forceAll = options?.forceAll ?? false;
@@ -248,6 +250,7 @@ export async function runCheckOffers(options?: {
     dueRetryCount: dueRetryItems.length,
     exhaustedRetries: 0,
     totalNewSales: 0,
+    changedTankIds: [],
     pendingNotificationRuns: [],
     scanned: [],
   };
@@ -469,6 +472,10 @@ export async function runCheckOffers(options?: {
           if (inserted.length > 0) {
             recordedForArticle++;
             report.totalNewSales++;
+            if (!report.changedTankIds.includes(offer.tankId)) {
+              report.changedTankIds.push(offer.tankId);
+            }
+            options?.onSaleRecorded?.(offer.tankId);
             console.log(
               `     + Recorded sale #${inserted[0].id} for ${tank.name}`
             );

@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { BlobNotFoundError, get, head, list, put } from "@vercel/blob";
 import { z } from "zod";
 import { getSiteBaseUrl } from "@/lib/normalize";
+import { getPublicTankImageOrigin } from "@/lib/public-tank-image-origin";
 
 const REGISTRY_PATH = "tank-images/registry.json";
 const MAX_IMAGE_BYTES = 512 * 1024;
@@ -17,6 +18,7 @@ const registrySchema = z.record(z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   size: z.number().int().positive(),
   checkedAt: z.string(),
+  publicOrigin: z.string().optional(),
 }));
 type ImageRegistry = z.infer<typeof registrySchema>;
 type ImageTank = { tankId: number; bigIcon?: string | null };
@@ -27,6 +29,7 @@ type SyncOptions = {
   verifyStored?: boolean;
   rotation?: number;
   signal?: AbortSignal;
+  onUpdated?: (tankIds: number[]) => void;
 };
 
 let deliveryRegistry: { token: string; entries: ImageRegistry; expiresAt: number } | undefined;
@@ -69,10 +72,13 @@ export async function withWebsiteTankImages<T extends ImageTank>(tanks: readonly
   const token = process.env.BLOB_READ_WRITE_TOKEN?.trim();
   const entries = token ? await getDeliveryRegistry(token, tanks) : {};
   const baseUrl = getSiteBaseUrl();
+  const publicOrigin = getPublicTankImageOrigin();
   return tanks.map((tank) => {
     const record = entries[String(tank.tankId)];
     const bigIcon = record && token
-      ? `${baseUrl}/api/tank-images/${websiteImageFilename(record.sha256, token)}`
+      ? publicOrigin && record.publicOrigin === publicOrigin
+        ? `${publicOrigin}/${imagePath(record.sha256)}`
+        : `${baseUrl}/api/tank-images/${websiteImageFilename(record.sha256, token)}`
       : getHostedTankImageUrl(baseUrl, tank.tankId, tank.bigIcon);
     return { ...tank, bigIcon };
   });
@@ -258,6 +264,13 @@ export async function syncTankImages(tanks: readonly ImageTank[], options?: Sync
     if (Object.keys(updates).length) {
       for (let attempt = 0; attempt < 3; attempt++) {
         const pending = Object.fromEntries(Object.entries(updates).filter(([id]) => !options?.missingOnly || !registry.entries[id]));
+        // Merge mirror publication from the latest registry on every CAS retry.
+        for (const [id, record] of Object.entries(pending)) {
+          const latest = registry.entries[id];
+          if (latest?.sha256 === record.sha256 && latest.publicOrigin) {
+            pending[id] = { ...record, publicOrigin: latest.publicOrigin };
+          }
+        }
         const alreadyAdded = Object.keys(updates).length - Object.keys(pending).length;
         if (!Object.keys(pending).length) {
           report.unchanged += alreadyAdded;
@@ -272,6 +285,7 @@ export async function syncTankImages(tanks: readonly ImageTank[], options?: Sync
           report.updated = Object.keys(pending).length;
           report.unchanged += alreadyAdded;
           deliveryRegistry = undefined;
+          options?.onUpdated?.(Object.keys(pending).map(Number));
           break;
         } catch (error) {
           if (attempt === 2) throw error;
@@ -302,4 +316,78 @@ export async function readTankImageByHash(sha256: string): Promise<{ stream: Rea
   const result = await get(imagePath(sha256), { access: "private", ...blobOptions() });
   if (!result || result.statusCode !== 200 || result.blob.contentType !== "image/png") return null;
   return { stream: result.stream, size: result.blob.size, etag: `"${sha256}"` };
+}
+
+/**
+ * Explicit maintenance operation. Publish only verified immutable PNGs
+ * already in the private registry, using a distinct public-store token.
+ */
+export async function mirrorPublicTankImages(limit: number) {
+  const origin = getPublicTankImageOrigin();
+  const token = process.env.TANK_IMAGE_PUBLIC_BLOB_TOKEN?.trim();
+  if (!origin || !token || !isTankImageStorageConfigured() || token === process.env.BLOB_READ_WRITE_TOKEN?.trim()) {
+    throw new Error("Configure a separate public Blob store and the private image store.");
+  }
+  const storeId = /^vercel_blob_rw_([a-z0-9-]+)_/i.exec(token)?.[1];
+  if (!storeId || origin !== `https://${storeId.toLowerCase()}.public.blob.vercel-storage.com`) {
+    throw new Error("Public Blob token does not match the configured store origin.");
+  }
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Mirror limit must be 1–100.");
+  let registry = await loadRegistry();
+  const pendingHashes = [...new Set(Object.values(registry.entries)
+    .filter((record) => record.publicOrigin !== origin)
+    .map((record) => record.sha256))].slice(0, limit);
+  const published = new Set<string>();
+  const failures: string[] = [];
+  for (const hash of pendingHashes) {
+    try {
+      const image = await readTankImageByHash(hash);
+      if (!image || image.size > MAX_IMAGE_BYTES) throw new Error("Invalid stored image");
+      const bytes = Buffer.from(await new Response(image.stream).arrayBuffer());
+      if (bytes.length > MAX_IMAGE_BYTES || !bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE) ||
+        createHash("sha256").update(bytes).digest("hex") !== hash) {
+        throw new Error("Image checksum mismatch");
+      }
+      const path = imagePath(hash);
+      const expectedUrl = `${origin}/${path}`;
+      try {
+        const result = await put(path, bytes, {
+          token, access: "public", contentType: "image/png", addRandomSuffix: false,
+          cacheControlMaxAge: 31536000, abortSignal: operationSignal(),
+        });
+        if (result.url !== expectedUrl) throw new Error("Public store does not match configured origin");
+      } catch {
+        // A previous interrupted run may already have published this file.
+        // Verify the exact public URL and its content before recording it.
+        const response = await fetch(expectedUrl, { redirect: "error", signal: operationSignal() });
+        if (!response.ok || response.headers.get("content-type")?.split(";")[0] !== "image/png" ||
+          Number(response.headers.get("content-length")) > MAX_IMAGE_BYTES) throw new Error("Public object unavailable");
+        const existing = Buffer.from(await response.arrayBuffer());
+        if (existing.length !== bytes.length || !existing.equals(bytes)) throw new Error("Public object mismatch");
+      }
+      published.add(hash);
+    } catch {
+      failures.push(hash);
+    }
+  }
+  if (published.size) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const entries = Object.fromEntries(Object.entries(registry.entries).map(([id, record]) => [
+        id, published.has(record.sha256) ? { ...record, publicOrigin: origin } : record,
+      ]));
+      try {
+        await put(REGISTRY_PATH, JSON.stringify(entries), {
+          ...blobOptions(), access: "private", contentType: "application/json", addRandomSuffix: false,
+          ...(registry.etag ? { allowOverwrite: true, ifMatch: registry.etag } : {}),
+          cacheControlMaxAge: 60,
+        });
+        deliveryRegistry = undefined;
+        break;
+      } catch (error) {
+        if (attempt === 2) throw error;
+        registry = await loadRegistry();
+      }
+    }
+  }
+  return { published: published.size, failed: failures.length, attempted: pendingHashes.length };
 }

@@ -8,6 +8,7 @@ import {
 } from "@/lib/normalize";
 import { getTankBySlug } from "@/lib/queries";
 import { getVerifiedWebsiteImageHash, readTankImage, readTankImageByHash } from "@/lib/tank-images";
+import { getPublicTankImageHash } from "@/lib/public-tank-image-origin";
 
 export const alt = "WoTAlerts — Tank Sale History & Restock Alerts";
 export const size = {
@@ -15,12 +16,16 @@ export const size = {
   height: 630,
 };
 export const contentType = "image/png";
+// Cache the rendered PNG in Next's ISR cache. The tank's sales tag is
+// collected by getTankBySlug, so a sale invalidates the preview as well.
+export const dynamic = "force-static";
+export const revalidate = 7200;
 
 async function fetchImageDataUrl(url: string | null, tankId: number): Promise<string | null> {
   if (!url) return null;
   try {
     const filename = new URL(url).pathname.split("/").at(-1) ?? "";
-    const hash = getVerifiedWebsiteImageHash(filename);
+    const hash = getPublicTankImageHash(url) ?? getVerifiedWebsiteImageHash(filename);
     const image = hash ? await readTankImageByHash(hash) : await readTankImage(tankId);
     if (!image) return null;
     const buf = Buffer.from(await new Response(image.stream).arrayBuffer());
@@ -71,23 +76,23 @@ export default async function TankOpenGraphImage({
   const { slug } = await params;
   const data = await getTankBySlug(slug);
 
-  const tankName = data?.tank.name ?? "World of Tanks";
-  const tierRoman = data ? (TIER_ROMAN[data.tank.tier] ?? String(data.tank.tier)) : null;
-  const nationLabel = data ? formatNation(data.tank.nation) : null;
-  const typeLabel = data ? formatTankType(data.tank.type) : null;
-  const latestSale = selectDisplaySale(data?.sales ?? []);
-  const isOnSaleNow = data?.isOnSaleNow ?? false;
+  if (!data) {
+    return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
+  }
 
-  const priceText = data
-    ? formatShortPrice({
-        priceAmount: latestSale?.priceAmount ?? null,
-        currency: latestSale?.currency ?? null,
-        priceLabel: latestSale?.priceLabel ?? null,
-        baseGold: data.tank.priceGold,
-      })
-    : null;
-
-  const tankImgDataUrl = data ? await fetchImageDataUrl(data.tank.bigIcon, data.tank.tankId) : null;
+  const { tank, sales, isOnSaleNow } = data;
+  const tankName = tank.name;
+  const tierRoman = TIER_ROMAN[tank.tier] ?? String(tank.tier);
+  const nationLabel = formatNation(tank.nation);
+  const typeLabel = formatTankType(tank.type);
+  const latestSale = selectDisplaySale(sales);
+  const priceText = formatShortPrice({
+    priceAmount: latestSale?.priceAmount ?? null,
+    currency: latestSale?.currency ?? null,
+    priceLabel: latestSale?.priceLabel ?? null,
+    baseGold: tank.priceGold,
+  });
+  const tankImgDataUrl = await fetchImageDataUrl(tank.bigIcon, tank.tankId);
 
   const toastSubline = isOnSaleNow
     ? priceText
@@ -430,6 +435,11 @@ export default async function TankOpenGraphImage({
         </div>
       </div>
     ),
-    { ...size }
+    {
+      ...size,
+      // ImageResponse defaults to a one-year immutable browser cache.
+      // Keep browsers revalidating this stable URL as the sale changes.
+      headers: { "Cache-Control": "public, max-age=0, must-revalidate" },
+    }
   );
 }

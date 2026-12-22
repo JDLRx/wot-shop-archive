@@ -9,11 +9,13 @@ on:
 jobs:
   check-offers:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     concurrency:
       group: check-wot-eu-offers
       cancel-in-progress: false
     steps:
       - name: Trigger WoTAlerts EU (fra1) offer scanner
+        if: ${{ vars.OFFER_CHECK_EXECUTION != 'github' }}
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
@@ -22,6 +24,47 @@ jobs:
             "https://wotalerts.com/api/cron/check-offers")
           echo "$response"
           echo "$response" | grep -q '"ok":true'
+      - name: Checkout for offloaded offer checks
+        if: ${{ vars.OFFER_CHECK_EXECUTION == 'github' }}
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        if: ${{ vars.OFFER_CHECK_EXECUTION == 'github' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - name: Install dependencies
+        if: ${{ vars.OFFER_CHECK_EXECUTION == 'github' }}
+        run: npm ci
+      - name: Scan offers and dispatch alerts from GitHub Actions
+        if: ${{ vars.OFFER_CHECK_EXECUTION == 'github' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          SMTP_HOST: ${{ vars.SMTP_HOST }}
+          SMTP_PORT: ${{ vars.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
+          EMAIL_REPLY_TO: ${{ vars.EMAIL_REPLY_TO }}
+          NEXT_PUBLIC_APP_URL: https://wotalerts.com
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          : "${DATABASE_URL:?DATABASE_URL is required}"
+          : "${SMTP_USER:?SMTP_USER is required}"
+          : "${SMTP_PASS:?SMTP_PASS is required}"
+          : "${CRON_SECRET:?CRON_SECRET is required}"
+          npm run check:offers
+      - name: Invalidate newly committed sale caches
+        if: ${{ !cancelled() && vars.OFFER_CHECK_EXECUTION == 'github' }}
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl -sS --fail-with-body --retry 3 --retry-all-errors --max-time 30 -X POST \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "https://wotalerts.com/api/cron/invalidate-catalog"
       - name: Synchronize missing images for offered tanks
         if: ${{ !cancelled() }}
         env:

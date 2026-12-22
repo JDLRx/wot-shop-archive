@@ -1,5 +1,7 @@
 "use client";
 
+import { TankImage } from "@/components/TankImage";
+
 import { memo } from "react";
 import Link from "next/link";
 import {
@@ -19,7 +21,6 @@ import { TableCell, TableRow } from "@/components/ui/table";
 import {
   formatNation,
   formatTankType,
-  getTankImagePath,
   getTankAcquisitionInfo,
   type TankAcquisitionInfo,
   TIER_ROMAN,
@@ -103,14 +104,13 @@ export const TankRow = memo(function TankRow({
       <TableCell className="whitespace-normal min-w-[210px]">
         <div className="flex items-center gap-3">
           <Link
-            href={`/tank/${tank.slug}`}
+            href={`/tank/${tank.slug}`} prefetch={false}
             className="shrink-0"
             aria-label={`View ${tank.name} sale history`}
           >
             {tank.bigIcon ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={getTankImagePath(tank.bigIcon)}
+              <TankImage
+                src={tank.bigIcon} tankId={tank.tankId}
                 alt={tank.name}
                 width={72}
                 height={45}
@@ -125,7 +125,7 @@ export const TankRow = memo(function TankRow({
           <div className="min-w-0 space-y-0.5">
             <div className="font-medium leading-snug text-foreground">
               <Link
-                href={`/tank/${tank.slug}`}
+                href={`/tank/${tank.slug}`} prefetch={false}
                 className="hover:underline underline-offset-4"
               >
                 {tank.name}
@@ -434,14 +434,13 @@ export const TankMobileCard = memo(function TankMobileCard({
       <div className="flex items-start justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <Link
-            href={`/tank/${tank.slug}`}
+            href={`/tank/${tank.slug}`} prefetch={false}
             className="shrink-0"
             aria-label={`View ${tank.name} sale history`}
           >
             {tank.bigIcon ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={getTankImagePath(tank.bigIcon)}
+              <TankImage
+                src={tank.bigIcon} tankId={tank.tankId}
                 alt={tank.name}
                 width={64}
                 height={40}
@@ -455,7 +454,7 @@ export const TankMobileCard = memo(function TankMobileCard({
           </Link>
           <div className="min-w-0 space-y-1">
             <Link
-              href={`/tank/${tank.slug}`}
+              href={`/tank/${tank.slug}`} prefetch={false}
               className="block [overflow-wrap:anywhere] font-semibold text-sm leading-tight text-foreground hover:underline underline-offset-4"
             >
               {tank.name}

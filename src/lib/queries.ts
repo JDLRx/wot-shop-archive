@@ -1,6 +1,8 @@
 import { cache } from "react";
+import { randomUUID } from "node:crypto";
 import { withWebsiteTankImages } from "@/lib/tank-images";
 import { unstable_cache } from "next/cache";
+import { CATALOG_CACHE_TAG, TANK_METADATA_CACHE_TAG, tankSalesCacheTag } from "@/lib/catalog-cache";
 import { and, asc, count, desc, eq, max, or, sql } from "drizzle-orm";
 import {
   getDb,
@@ -19,7 +21,7 @@ import {
   slugifyTankName,
 } from "@/lib/normalize";
 
-export const CATALOG_CACHE_TAG = "catalog";
+export { CATALOG_CACHE_TAG } from "@/lib/catalog-cache";
 
 export interface TankWithSaleSummary {
   tankId: number;
@@ -115,14 +117,6 @@ function toIsoString(value: string | Date | null | undefined): string | null {
   if (value instanceof Date) return value.toISOString();
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toISOString();
-}
-
-function isSaleActiveNow(
-  startsAt: Date,
-  endsAt: Date | null,
-  nowMs: number
-): boolean {
-  return getSaleWindowState({ startsAt, endsAt }, new Date(nowMs)) === "active";
 }
 
 function serializeSale(s: {
@@ -388,80 +382,85 @@ export const getTanksWithSales = cache(
   }
 );
 
-async function fetchTankDetailUncached(
-  tankId: number
-): Promise<TankDetailData | null> {
+async function fetchTankMetadata(tankId: number): Promise<SerializedTank | null> {
   if (!isDatabaseConfigured()) return null;
   const db = getDb();
 
-  // Fetch tank and its sales in parallel (eliminates sequential round-trip)
-  const [tankRows, tankSales] = await Promise.all([
-    db
-      .select({
-        tankId: tanks.tankId,
-        name: tanks.name,
-        shortName: tanks.shortName,
-        tier: tanks.tier,
-        nation: tanks.nation,
-        type: tanks.type,
-        isPremium: tanks.isPremium,
-        isGift: tanks.isGift,
-        priceGold: tanks.priceGold,
-        bigIcon: tanks.bigIcon,
-        watchersCount: tanks.watchersCount,
-      })
-      .from(tanks)
-      .where(eq(tanks.tankId, tankId))
-      .limit(1),
-    db
-      .select({
-        id: sales.id,
-        tankId: sales.tankId,
-        channel: sales.channel,
-        priceAmount: sales.priceAmount,
-        currency: sales.currency,
-        priceLabel: sales.priceLabel,
-        startsAt: sales.startsAt,
-        endsAt: sales.endsAt,
-        sourceType: sales.sourceType,
-        sourceTitle: sales.sourceTitle,
-        sourceUrl: sales.sourceUrl,
-        notes: sales.notes,
-      })
-      .from(sales)
-      .where(eq(sales.tankId, tankId))
-      .orderBy(desc(sales.startsAt), desc(sales.id)),
-  ]);
-
-  const tank = tankRows[0];
-  if (!tank) return null;
-
-  const now = Date.now();
-  const isOnSaleNow = tankSales.some((s) =>
-    isSaleActiveNow(s.startsAt, s.endsAt, now)
-  );
-
-  return {
-    tank,
-    sales: tankSales.map(serializeSale),
-    isOnSaleNow,
-  };
+  const tankRows = await db
+    .select({
+      tankId: tanks.tankId,
+      name: tanks.name,
+      shortName: tanks.shortName,
+      tier: tanks.tier,
+      nation: tanks.nation,
+      type: tanks.type,
+      isPremium: tanks.isPremium,
+      isGift: tanks.isGift,
+      priceGold: tanks.priceGold,
+      bigIcon: tanks.bigIcon,
+      watchersCount: tanks.watchersCount,
+    })
+    .from(tanks)
+    .where(eq(tanks.tankId, tankId))
+    .limit(1);
+  return tankRows[0] ?? null;
 }
 
-const getCachedTankDetail = unstable_cache(
-  fetchTankDetailUncached,
-  ["tank-detail"],
+async function fetchTankSales(tankId: number): Promise<SerializedSale[]> {
+  if (!isDatabaseConfigured()) return [];
+  const tankSales = await getDb()
+    .select({
+      id: sales.id,
+      tankId: sales.tankId,
+      channel: sales.channel,
+      priceAmount: sales.priceAmount,
+      currency: sales.currency,
+      priceLabel: sales.priceLabel,
+      startsAt: sales.startsAt,
+      endsAt: sales.endsAt,
+      sourceType: sales.sourceType,
+      sourceTitle: sales.sourceTitle,
+      sourceUrl: sales.sourceUrl,
+      notes: sales.notes,
+    })
+    .from(sales)
+    .where(eq(sales.tankId, tankId))
+    .orderBy(desc(sales.startsAt), desc(sales.id));
+  return tankSales.map(serializeSale);
+}
+
+// Cache the history, not the clock-dependent sale state. Alias pages and the
+// history API share the same entry and tag.
+const getCachedTankSales = cache((tankId: number) => unstable_cache(
+  () => fetchTankSales(tankId),
+  ["tank-sales", String(tankId)],
+  { revalidate: 7200, tags: [tankSalesCacheTag(tankId)] }
+)());
+
+const getCachedTankMetadata = unstable_cache(
+  fetchTankMetadata,
+  ["tank-metadata-by-id"],
   {
     revalidate: 7200,
-    tags: [CATALOG_CACHE_TAG],
+    tags: [TANK_METADATA_CACHE_TAG],
   }
 );
 
+function saleState(tankSales: SerializedSale[], now = new Date()) {
+  return {
+    sales: tankSales,
+    isOnSaleNow: tankSales.some((sale) => getSaleWindowState(sale, now) === "active"),
+  };
+}
+
 export const getTankDetail = cache(async (tankId: number) => {
-  const data = await getCachedTankDetail(tankId);
-  if (!data) return null;
-  const [tank] = await withWebsiteTankImages([data.tank]);
-  return { ...data, tank };
+  const [metadata, tankSales] = await Promise.all([
+    getCachedTankMetadata(tankId),
+    getCachedTankSales(tankId),
+  ]);
+  if (!metadata) return null;
+  const [tank] = await withWebsiteTankImages([metadata]);
+  return { tank, ...saleState(tankSales) };
 });
 
 interface CachedPremiumTankIndex {
@@ -507,8 +506,8 @@ async function fetchPremiumTankIndexUncached(): Promise<CachedPremiumTankIndex> 
 
   const slugMap = buildTankSlugMap(premiumTanks);
   const slugByTankId: Record<string, string> = {};
-  const indexBySlug: Record<string, number> = {};
-  const indexByBaseSlug: Record<string, number> = {};
+  const indexBySlug: Record<string, number> = Object.create(null);
+  const indexByBaseSlug: Record<string, number> = Object.create(null);
 
   for (let i = 0; i < premiumTanks.length; i++) {
     const tank = premiumTanks[i];
@@ -532,23 +531,64 @@ async function fetchPremiumTankIndexUncached(): Promise<CachedPremiumTankIndex> 
 
 // Cached once across all ~527 /tank/[slug] pages so each page only queries its own sales
 const getCachedPremiumTankIndex = unstable_cache(
-  fetchPremiumTankIndexUncached,
-  ["premium-tank-index"],
+  (_version: string) => fetchPremiumTankIndexUncached(),
+  ["premium-tank-index-v2"],
   {
     revalidate: 7200,
-    tags: [CATALOG_CACHE_TAG],
+    tags: [TANK_METADATA_CACHE_TAG],
   }
+);
+
+// A small version entry carries the same metadata tag as the index. Warm
+// functions can reuse the parsed index without deserializing all tanks for
+// every page. Invalidating metadata changes this version across instances.
+const getTankIndexVersion = unstable_cache(
+  async () => randomUUID(),
+  ["tank-index-version"],
+  { revalidate: 7200, tags: [TANK_METADATA_CACHE_TAG] }
+);
+let warmPremiumIndex: { version: string; promise: Promise<CachedPremiumTankIndex> } | undefined;
+
+async function getPremiumTankIndex() {
+  const version = await getTankIndexVersion();
+  if (!warmPremiumIndex || warmPremiumIndex.version !== version) {
+    const promise = getCachedPremiumTankIndex(version);
+    warmPremiumIndex = { version, promise };
+    void promise.catch(() => {
+      if (warmPremiumIndex?.promise === promise) warmPremiumIndex = undefined;
+    });
+  }
+  return warmPremiumIndex.promise;
+}
+
+type TankPageMetadata = Omit<TankPageData, "sales" | "isOnSaleNow">;
+
+const getCachedAllTankMetadata = unstable_cache(
+  async () => getDb().select({
+    tankId: tanks.tankId,
+    name: tanks.name,
+    shortName: tanks.shortName,
+    tier: tanks.tier,
+    nation: tanks.nation,
+    type: tanks.type,
+    isPremium: tanks.isPremium,
+    isGift: tanks.isGift,
+    priceGold: tanks.priceGold,
+    bigIcon: tanks.bigIcon,
+    watchersCount: tanks.watchersCount,
+  }).from(tanks).orderBy(asc(tanks.tankId)),
+  ["all-tank-metadata"],
+  { revalidate: 7200, tags: [TANK_METADATA_CACHE_TAG] }
 );
 
 async function fetchTankBySlugUncached(
   rawSlug: string
-): Promise<TankPageData | null> {
+): Promise<TankPageMetadata | null> {
   if (!isDatabaseConfigured()) return null;
   const normalizedSlug = rawSlug.trim().toLowerCase();
   if (!normalizedSlug) return null;
 
-  const db = getDb();
-  const premiumIndex = await getCachedPremiumTankIndex();
+  const premiumIndex = await getPremiumTankIndex();
   const {
     tanks: premiumTanks,
     slugByTankId,
@@ -557,7 +597,11 @@ async function fetchTankBySlugUncached(
   } = premiumIndex;
 
   // O(1) lookup by canonical slug, then fallback to bare base slug (e.g. /tank/t-34-85-rudy)
-  const matchedIdx = indexBySlug[normalizedSlug] ?? indexByBaseSlug[normalizedSlug];
+  const matchedIdx = Object.hasOwn(indexBySlug, normalizedSlug)
+    ? indexBySlug[normalizedSlug]
+    : Object.hasOwn(indexByBaseSlug, normalizedSlug)
+      ? indexByBaseSlug[normalizedSlug]
+      : undefined;
   let matched: SerializedTank | undefined =
     matchedIdx !== undefined ? premiumTanks[matchedIdx] : undefined;
 
@@ -567,22 +611,7 @@ async function fetchTankBySlugUncached(
 
   // Secondary fallback: check non-premium tanks if linked directly
   if (!matched) {
-    const allTanks = await db
-      .select({
-        tankId: tanks.tankId,
-        name: tanks.name,
-        shortName: tanks.shortName,
-        tier: tanks.tier,
-        nation: tanks.nation,
-        type: tanks.type,
-        isPremium: tanks.isPremium,
-        isGift: tanks.isGift,
-        priceGold: tanks.priceGold,
-        bigIcon: tanks.bigIcon,
-        watchersCount: tanks.watchersCount,
-      })
-      .from(tanks)
-      .orderBy(asc(tanks.tankId));
+    const allTanks = await getCachedAllTankMetadata();
     const allSlugMap = buildTankSlugMap(allTanks);
     matched =
       allTanks.find((t) => allSlugMap.get(t.tankId) === normalizedSlug) ??
@@ -594,30 +623,6 @@ async function fetchTankBySlugUncached(
   }
 
   if (!matched || isUnachievableTank(matched.tankId, matched.name)) return null;
-
-  const tankSales = await db
-    .select({
-      id: sales.id,
-      tankId: sales.tankId,
-      channel: sales.channel,
-      priceAmount: sales.priceAmount,
-      currency: sales.currency,
-      priceLabel: sales.priceLabel,
-      startsAt: sales.startsAt,
-      endsAt: sales.endsAt,
-      sourceType: sales.sourceType,
-      sourceTitle: sales.sourceTitle,
-      sourceUrl: sales.sourceUrl,
-      notes: sales.notes,
-    })
-    .from(sales)
-    .where(eq(sales.tankId, matched.tankId))
-    .orderBy(desc(sales.startsAt), desc(sales.id));
-
-  const now = Date.now();
-  const isOnSaleNow = tankSales.some((s) =>
-    isSaleActiveNow(s.startsAt, s.endsAt, now)
-  );
 
   const relatedTanks: RelatedTankItem[] = premiumTanks
     .filter(
@@ -651,8 +656,6 @@ async function fetchTankBySlugUncached(
   return {
     tank: matched,
     slug: resolvedSlug,
-    sales: tankSales.map(serializeSale),
-    isOnSaleNow,
     relatedTanks,
   };
 }
@@ -693,7 +696,15 @@ export async function getTopTankSlugs(limit = 50): Promise<string[]> {
       }
     }
 
-    return slugs;
+    // Include canonical tanks without sales as well, within the build budget.
+    for (const slug of Object.values(premiumIndex.slugByTankId)) {
+      if (slugs.length >= limit) break;
+      if (!seen.has(slug)) {
+        seen.add(slug);
+        slugs.push(slug);
+      }
+    }
+    return slugs.slice(0, limit);
   } catch (err) {
     console.warn(
       "Skipping generateStaticParams pre-render (DB unavailable):",
@@ -703,23 +714,21 @@ export async function getTopTankSlugs(limit = 50): Promise<string[]> {
   }
 }
 
-const getCachedTankBySlug = unstable_cache(
-  fetchTankBySlugUncached,
-  ["tank-by-slug"],
-  {
-    revalidate: 7200,
-    tags: [CATALOG_CACHE_TAG],
-  }
-);
-
 // React.cache() deduplicates generateMetadata() + TankDetailPage() within the same request
 export const getTankBySlug = cache(async (rawSlug: string) => {
-  const data = await getCachedTankBySlug(rawSlug.trim().toLowerCase());
+  // Keep the index and sale history as sibling cache reads. Next bypasses
+  // nested unstable_cache reads inside a cache miss, which used to query the
+  // complete premium index for every newly rendered slug.
+  const data = await fetchTankBySlugUncached(rawSlug);
   if (!data) return null;
-  const images = await withWebsiteTankImages([data.tank, ...data.relatedTanks]);
+  const [tankSales, images] = await Promise.all([
+    getCachedTankSales(data.tank.tankId),
+    withWebsiteTankImages([data.tank, ...data.relatedTanks]),
+  ]);
   const [tank, ...relatedTanks] = images;
   return {
     ...data,
+    ...saleState(tankSales),
     tank: { ...data.tank, bigIcon: tank.bigIcon },
     relatedTanks: data.relatedTanks.map((related, index) => ({ ...related, bigIcon: relatedTanks[index].bigIcon })),
   };

@@ -1,5 +1,7 @@
 "use client";
 
+import { TankImage } from "@/components/TankImage";
+
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -24,7 +26,9 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatNation, formatTankType, getTankImagePath, TIER_ROMAN } from "@/lib/normalize";
+import { formatNation, formatTankType, TIER_ROMAN } from "@/lib/normalize";
+import { listenForExternalAlertChanges, mutateAlertSession, notifyAlertsChanged, readCurrentAlertSession } from "@/lib/alert-session-client";
+export { notifyAlertsChanged } from "@/lib/alert-session-client";
 
 interface ManagedAlertItem {
   tankId: number;
@@ -56,12 +60,6 @@ function saveStoredEmail(value: string) {
   }
 }
 
-export function notifyAlertsChanged() {
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent("wotalerts:alerts-changed"));
-  }
-}
-
 export function openManageAlertsModal() {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("wotalerts:open-manage-alerts"));
@@ -89,20 +87,16 @@ export function ManageAlertsButton() {
   const loadSession = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/alerts/me", { cache: "no-store" });
-      if (res.ok) {
-        const data = await res.json();
-        setVerifiedEmail(data.verified ? data.email : null);
-        setItems(Array.isArray(data.subscriptions) ? data.subscriptions : []);
-      }
-    } catch {
-      // Ignore transient network errors
+      const data = await readCurrentAlertSession();
+      setVerifiedEmail(data.email);
+      setItems(Array.isArray(data.subscriptions) ? data.subscriptions : []);
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    const stopExternalChanges = listenForExternalAlertChanges();
     loadSession();
     const saved = readStoredEmail();
     if (saved) setEmailInput(saved);
@@ -135,6 +129,7 @@ export function ManageAlertsButton() {
     window.addEventListener("wotalerts:alerts-changed", onChanged);
     window.addEventListener("wotalerts:open-manage-alerts", onOpen);
     return () => {
+      stopExternalChanges();
       window.removeEventListener("wotalerts:alerts-changed", onChanged);
       window.removeEventListener("wotalerts:open-manage-alerts", onOpen);
     };
@@ -144,7 +139,7 @@ export function ManageAlertsButton() {
     setRemovingId(tankId);
     setErrorMsg(null);
     try {
-      const res = await fetch("/api/alerts/me", {
+      const res = await mutateAlertSession("/api/alerts/me", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tankId }),
@@ -167,7 +162,7 @@ export function ManageAlertsButton() {
     setRemovingAll(true);
     setErrorMsg(null);
     try {
-      const res = await fetch("/api/alerts/me", {
+      const res = await mutateAlertSession("/api/alerts/me", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ all: true }),
@@ -192,16 +187,22 @@ export function ManageAlertsButton() {
   async function handleSignOut() {
     setSigningOut(true);
     try {
-      await fetch("/api/alerts/me", {
+      const res = await mutateAlertSession("/api/alerts/me", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ signOut: true }),
       });
+      if (!res.ok) {
+        setErrorMsg("Could not sign out. Please try again.");
+        return;
+      }
       setVerifiedEmail(null);
       setItems([]);
       setConfirmRemoveAll(false);
       setRemovedAllBanner(null);
       notifyAlertsChanged();
+    } catch {
+      setErrorMsg("Network error. Please try again.");
     } finally {
       setSigningOut(false);
     }
@@ -339,14 +340,13 @@ export function ManageAlertsButton() {
                       className="flex items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2"
                     >
                       <Link
-                        href={`/tank/${item.slug}`}
+                        href={`/tank/${item.slug}`} prefetch={false}
                         onClick={() => setOpen(false)}
                         className="flex items-center gap-2.5 min-w-0 group"
                       >
                         {item.bigIcon ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={getTankImagePath(item.bigIcon)}
+                          <TankImage
+                            src={item.bigIcon} tankId={item.tankId}
                             alt={item.name}
                             width={52}
                             height={32}

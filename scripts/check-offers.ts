@@ -1,16 +1,22 @@
 import "dotenv/config";
 import { config as loadEnv } from "dotenv";
 import { runCheckOffers } from "../src/lib/check-offers-runner";
+import { withOfferCheckLease } from "../src/lib/offer-check-lease";
 
 loadEnv({ path: ".env.local", override: false });
 
 async function main() {
   const dryRun = process.argv.includes("--dry-run");
   const forceAll = process.argv.includes("--force");
-  await runCheckOffers({ dryRun, forceAll });
+  const run = () => runCheckOffers({ dryRun, forceAll });
+  const report = await (dryRun ? run() : withOfferCheckLease(run));
+  if (report.rssError || report.pendingNotificationRuns.some((run) => run.errors > 0)) {
+    process.exitCode = 1;
+  }
 }
 
-main().catch((err) => {
-  console.error("check-offers failed:", err);
+main().catch(() => {
+  // Database errors can include SQL parameters containing subscriber data.
+  console.error("Offer check failed. Check service configuration and job status.");
   process.exit(1);
 });

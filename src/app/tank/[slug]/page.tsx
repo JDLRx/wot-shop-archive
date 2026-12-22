@@ -1,3 +1,4 @@
+import { TankImage } from "@/components/TankImage";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
@@ -36,7 +37,6 @@ import {
   selectDisplaySale,
   formatTankType,
   getSiteBaseUrl,
-  getTankImagePath,
   getTankAcquisitionInfo,
   type TankAcquisitionInfo,
   sanitizeHttpUrl,
@@ -46,11 +46,15 @@ import { getTankBySlug, getTopTankSlugs } from "@/lib/queries";
 
 // Cache each tank page on Vercel Edge CDN for 2 hours (ISR)
 export const revalidate = 7200;
-// Pre-render the 50 most active/recent tanks at build time; render all other slugs on-demand via ISR
+// Pre-render a bounded set at build time; keep new and uncommon slugs on-demand.
 export const dynamicParams = true;
 
 export async function generateStaticParams(): Promise<{ slug: string }[]> {
-  const slugs = await getTopTankSlugs(50);
+  const configured = Number(process.env.TANK_PRERENDER_LIMIT ?? "200");
+  const limit = Number.isSafeInteger(configured) && configured >= 0
+    ? Math.min(configured, 600)
+    : 200;
+  const slugs = limit ? await getTopTankSlugs(limit) : [];
   return slugs.map((slug) => ({ slug }));
 }
 
@@ -419,9 +423,8 @@ export default async function TankDetailPage({
       <section className="flex flex-col gap-4 rounded-xl border bg-card p-4 md:gap-5 md:p-6 md:flex-row md:items-center md:justify-between">
         <div className="flex min-w-0 flex-col items-start gap-3 md:flex-row md:gap-4">
           {tank.bigIcon ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={getTankImagePath(tank.bigIcon)}
+            <TankImage
+              src={tank.bigIcon} tankId={tank.tankId}
               alt={tank.name}
               width={128}
               height={80}
@@ -738,13 +741,12 @@ export default async function TankDetailPage({
             {relatedTanks.map((rel) => (
               <Link
                 key={rel.tankId}
-                href={`/tank/${rel.slug}`}
+                href={`/tank/${rel.slug}`} prefetch={false}
                 className="flex items-center gap-3 rounded-xl border bg-card p-3 transition hover:bg-accent/50"
               >
                 {rel.bigIcon ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={getTankImagePath(rel.bigIcon)}
+                  <TankImage
+                    src={rel.bigIcon} tankId={rel.tankId}
                     alt={rel.name}
                     width={64}
                     height={40}
