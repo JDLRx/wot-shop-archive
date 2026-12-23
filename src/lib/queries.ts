@@ -829,7 +829,7 @@ const getCachedSitemapTanks = unstable_cache(
   fetchSitemapTanksUncached,
   ["sitemap-tanks"],
   {
-    revalidate: 3600,
+    revalidate: 7200,
     tags: [CATALOG_CACHE_TAG],
   }
 );

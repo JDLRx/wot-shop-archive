@@ -30,3 +30,8 @@ pnpm-debug.log*
 *.tsbuildinfo
 next-env.d.ts
 .neon
+
+# local code review & temporary artifacts
+.codex-review-temp/
+CODE_REVIEW_*.md
+CODE_REVIEW_*.txt

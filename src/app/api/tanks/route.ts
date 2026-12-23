@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getTanksWithSales } from "@/lib/queries";
 
-const CDN_CACHE_HEADER = "public, s-maxage=300, stale-while-revalidate=3600";
+const CDN_CACHE_HEADER = "public, s-maxage=1800, stale-while-revalidate=7200";
 
 export async function GET(request: Request) {
   try {

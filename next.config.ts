@@ -39,7 +39,10 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   images: {
+    formats: ["image/avif", "image/webp"],
+    minimumCacheTTL: 86400,
     remotePatterns: [
       { protocol: "https", hostname: "api.worldoftanks.eu" },
       { protocol: "http", hostname: "api.worldoftanks.eu" },
@@ -52,6 +55,15 @@ const nextConfig: NextConfig = {
       {
         source: "/(.*)",
         headers: securityHeaders,
+      },
+      {
+        source: "/(favicon.ico|favicon-48x48.png|favicon-96x96.png|icon-192x192.png|icon-512x512.png|icon.svg|apple-touch-icon.png|og-image.jpg)",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=604800, stale-while-revalidate=86400",
+          },
+        ],
       },
     ];
   },

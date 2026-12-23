@@ -2,7 +2,7 @@ import type { MetadataRoute } from "next";
 import { getSiteBaseUrl } from "@/lib/normalize";
 import { getSitemapTanks } from "@/lib/queries";
 
-export const revalidate = 3600;
+export const revalidate = 7200;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = getSiteBaseUrl();
