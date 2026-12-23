@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Analytics } from "@vercel/analytics/next";
+import { BackToTop } from "@/components/BackToTop";
 import { BrandLogo } from "@/components/BrandLogo";
 import { ManageAlertsButton } from "@/components/ManageAlertsButton";
 import { ThemeProvider } from "@/components/ThemeProvider";
@@ -115,6 +116,16 @@ export default function RootLayout({
                 <Button variant="ghost" size="sm" asChild>
                   <Link href="/">Catalog</Link>
                 </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="hidden sm:inline-flex"
+                  asChild
+                >
+                  <Link href="/faq" prefetch={false}>
+                    FAQ
+                  </Link>
+                </Button>
                 <ManageAlertsButton />
                 <ThemeToggle />
               </nav>
@@ -126,12 +137,40 @@ export default function RootLayout({
           </main>
 
           <footer className="border-t bg-card/55 py-6 text-center text-xs text-muted-foreground dark:bg-transparent">
-            <div className="mx-auto max-w-7xl px-4 space-y-1">
-              <p>
-                <Link href="/tanks" prefetch={false} className="font-medium text-foreground underline-offset-4 hover:underline">
+            <div className="mx-auto max-w-7xl px-4 space-y-2">
+              <nav
+                aria-label="Footer navigation"
+                className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1"
+              >
+                <Link
+                  href="/tanks"
+                  prefetch={false}
+                  className="font-medium text-foreground underline-offset-4 hover:underline"
+                >
                   Tank Directory
                 </Link>
-              </p>
+                <Link
+                  href="/faq"
+                  prefetch={false}
+                  className="font-medium text-foreground underline-offset-4 hover:underline"
+                >
+                  FAQ
+                </Link>
+                <Link
+                  href="/privacy"
+                  prefetch={false}
+                  className="font-medium text-foreground underline-offset-4 hover:underline"
+                >
+                  Privacy Policy
+                </Link>
+                <Link
+                  href="/terms"
+                  prefetch={false}
+                  className="font-medium text-foreground underline-offset-4 hover:underline"
+                >
+                  Terms of Service
+                </Link>
+              </nav>
               <p>
                 Unofficial fan project. Tank catalog synced from the official
                 Wargaming.net EU Encyclopedia API; offers monitored
@@ -143,6 +182,7 @@ export default function RootLayout({
               </p>
             </div>
           </footer>
+          <BackToTop />
         </ThemeProvider>
         <Analytics />
       </body>
