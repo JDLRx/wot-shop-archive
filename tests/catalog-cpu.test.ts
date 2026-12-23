@@ -1,25 +1,29 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { drizzle } from "drizzle-orm/pg-proxy";
-import { getTankBySlug, getTankDetail } from "@/lib/queries";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { getTankBySlug, getTankDetail, getTankDirectory } from "@/lib/queries";
 import { invalidateTankSales, tankSalesCacheTag, TANK_METADATA_CACHE_TAG } from "@/lib/catalog-cache";
 import { revalidateTag } from "next/cache";
+import TankDirectoryPage, { metadata, revalidate } from "@/app/tanks/page";
 
 const mocks = vi.hoisted(() => ({
   database: vi.fn(),
-  entries: new Map<string, { value: unknown; tags: string[] }>(),
+  entries: new Map<string, { value: unknown; tags: string[]; revalidate?: number }>(),
   invalidate: vi.fn(),
+  images: vi.fn(async (items: unknown[]) => items),
 }));
 vi.mock("@/db", async () => ({
   ...(await import("@/db/schema")),
   getDb: mocks.database,
   isDatabaseConfigured: () => true,
 }));
-vi.mock("@/lib/tank-images", () => ({ withWebsiteTankImages: async (items: unknown[]) => items }));
+vi.mock("@/lib/tank-images", () => ({ withWebsiteTankImages: mocks.images }));
 vi.mock("next/cache", () => ({
-  unstable_cache: (load: (...args: unknown[]) => Promise<unknown>, keys: string[], options: { tags: string[] }) =>
+  unstable_cache: (load: (...args: unknown[]) => Promise<unknown>, keys: string[], options: { tags: string[]; revalidate?: number }) =>
     async (...args: unknown[]) => {
       const key = JSON.stringify([keys, args]);
-      if (!mocks.entries.has(key)) mocks.entries.set(key, { value: await load(...args), tags: options.tags });
+      if (!mocks.entries.has(key)) mocks.entries.set(key, { value: await load(...args), ...options });
       return mocks.entries.get(key)?.value;
     },
   revalidateTag: (tag: string) => {
@@ -37,12 +41,20 @@ const end = "2026-12-22T14:00:00.000Z";
 const sale = (tankId: number, price: string) => [tankId * 10, tankId, "premium_shop", price, "EUR", price, start, end, "rss_auto", "Offer", null, null];
 let price = "10";
 const reads: string[] = [];
+let directoryRows: Array<[number, string, number, string, string]>;
 
 beforeEach(() => {
   mocks.entries.clear();
   mocks.invalidate.mockClear();
+  mocks.images.mockClear();
   reads.length = 0;
   price = "10";
+  directoryRows = [
+    [43521, "IS-6 FL", 8, "ussr", "heavyTank"],
+    [54657, "Bofors Tornvagn", 8, "sweden", "heavyTank"],
+    [58369, "T-34-85 Rudy", 6, "ussr", "mediumTank"],
+    [58370, "T-34-85 Rudy", 6, "poland", "mediumTank"],
+  ];
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-22T12:59:00Z"));
   mocks.database.mockReturnValue(drizzle(async (query, params) => {
@@ -52,6 +64,12 @@ beforeEach(() => {
       return { rows: [sale(id, id === 1 ? price : "20")] };
     }
     if (query.includes('from "tanks"')) {
+      if (query.includes('select "tank_id", "name", "tier", "nation", "type" from "tanks"')) {
+        reads.push("directory");
+        expect(query).toContain('("tanks"."is_premium" = $1 or "tanks"."is_gift" = $2)');
+        expect(query).toContain('order by "tanks"."tank_id" asc');
+        return { rows: directoryRows };
+      }
       if (query.includes('where "tanks"."tank_id"')) {
         reads.push(`metadata:${params[0]}`);
         return { rows: [first, second].filter((row) => row[0] === params[0]) };
@@ -65,6 +83,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 it("shares index and raw sales across pages and API, invalidating only changed sale history", async () => {
@@ -111,4 +130,42 @@ it("refreshes the warm shared index when its metadata version is invalidated", a
   await getTankBySlug("second-tank");
   expect(reads.filter((query) => query === "index")).toHaveLength(2);
   expect(reads.filter((query) => query === "sales:2")).toHaveLength(1);
+});
+
+it("keeps directory links cached across sale changes and refreshes on metadata changes", async () => {
+  const entries = await getTankDirectory();
+  expect(entries.map((tank) => tank.slug)).toEqual([
+    "bofors-tornvagn", "t-34-85-rudy-ussr", "t-34-85-rudy-poland",
+  ]);
+  expect([...mocks.entries.values()]).toEqual([
+    { value: entries, tags: [TANK_METADATA_CACHE_TAG], revalidate: 86400 },
+  ]);
+
+  directoryRows[1][1] = "Renamed Tank";
+  invalidateTankSales([54657]);
+  expect(await getTankDirectory()).toEqual(entries);
+  expect(reads).toEqual(["directory"]);
+
+  revalidateTag(TANK_METADATA_CACHE_TAG);
+  expect((await getTankDirectory())[0].slug).toBe("renamed-tank");
+  expect(reads).toEqual(["directory", "directory"]);
+  expect(mocks.images).not.toHaveBeenCalled();
+});
+
+it("server-renders every canonical directory link with its own page canonical", async () => {
+  vi.stubGlobal("React", React);
+  const markup = renderToStaticMarkup(await TankDirectoryPage());
+
+  expect(markup.match(/href="\/tank\/[^\"]+"/g)).toEqual([
+    'href="/tank/bofors-tornvagn"',
+    'href="/tank/t-34-85-rudy-ussr"',
+    'href="/tank/t-34-85-rudy-poland"',
+  ]);
+  expect(markup).toContain('id="tier-8"');
+  expect(markup).toContain('id="tier-6"');
+  expect(markup).not.toContain("<img");
+  expect(metadata.alternates?.canonical).toBe("/tanks");
+  expect(revalidate).toBe(86400);
+  expect(reads).toEqual(["directory"]);
+  expect(mocks.images).not.toHaveBeenCalled();
 });

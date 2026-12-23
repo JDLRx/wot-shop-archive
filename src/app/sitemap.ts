@@ -22,6 +22,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "hourly",
       priority: 1.0,
     },
+    { url: `${baseUrl}/tanks` },
     ...entries.map((entry) => ({
       url: `${baseUrl}/tank/${entry.slug}`,
       lastModified: new Date(entry.lastModified),

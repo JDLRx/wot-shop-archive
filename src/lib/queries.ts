@@ -112,6 +112,15 @@ export interface SitemapTankEntry {
   lastModified: string;
 }
 
+export interface TankDirectoryEntry {
+  tankId: number;
+  slug: string;
+  name: string;
+  tier: number;
+  nation: string;
+  type: string;
+}
+
 function toIsoString(value: string | Date | null | undefined): string | null {
   if (!value) return null;
   if (value instanceof Date) return value.toISOString();
@@ -733,6 +742,37 @@ export const getTankBySlug = cache(async (rawSlug: string) => {
     relatedTanks: data.relatedTanks.map((related, index) => ({ ...related, bigIcon: relatedTanks[index].bigIcon })),
   };
 });
+
+// Directory links change with tank metadata, independently of sale history.
+export const getTankDirectory = unstable_cache(
+  async (): Promise<TankDirectoryEntry[]> => {
+    if (!isDatabaseConfigured()) return [];
+
+    const rawTanks = await getDb()
+      .select({
+        tankId: tanks.tankId,
+        name: tanks.name,
+        tier: tanks.tier,
+        nation: tanks.nation,
+        type: tanks.type,
+      })
+      .from(tanks)
+      .where(or(eq(tanks.isPremium, true), eq(tanks.isGift, true)))
+      .orderBy(asc(tanks.tankId));
+
+    const premiumTanks = rawTanks.filter(
+      (tank) => !isUnachievableTank(tank.tankId, tank.name)
+    );
+    const slugMap = buildTankSlugMap(premiumTanks);
+
+    return premiumTanks.map((tank) => ({
+      ...tank,
+      slug: slugMap.get(tank.tankId) ?? slugifyTankName(tank.name),
+    }));
+  },
+  ["tank-directory"],
+  { revalidate: 86400, tags: [TANK_METADATA_CACHE_TAG] }
+);
 
 async function fetchSitemapTanksUncached(): Promise<SitemapTankEntry[]> {
   if (!isDatabaseConfigured()) return [];

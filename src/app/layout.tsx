@@ -128,6 +128,11 @@ export default function RootLayout({
           <footer className="border-t bg-card/55 py-6 text-center text-xs text-muted-foreground dark:bg-transparent">
             <div className="mx-auto max-w-7xl px-4 space-y-1">
               <p>
+                <Link href="/tanks" prefetch={false} className="font-medium text-foreground underline-offset-4 hover:underline">
+                  Tank Directory
+                </Link>
+              </p>
+              <p>
                 Unofficial fan project. Tank catalog synced from the official
                 Wargaming.net EU Encyclopedia API; offers monitored
                 automatically from World of Tanks EU news announcements.
