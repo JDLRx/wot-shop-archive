@@ -2,6 +2,14 @@ import type { MetadataRoute } from "next";
 import { getSiteBaseUrl } from "@/lib/normalize";
 
 export default function robots(): MetadataRoute.Robots {
+  if (process.env.SHADOW_NOINDEX === "true") {
+    return {
+      rules: {
+        userAgent: "*",
+        disallow: "/",
+      },
+    };
+  }
   const baseUrl = getSiteBaseUrl();
   return {
     rules: {

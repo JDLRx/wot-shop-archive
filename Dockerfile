@@ -11,6 +11,10 @@ RUN npm ci
 FROM base AS builder
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+ARG NEXT_PUBLIC_APP_URL
+ARG TANK_IMAGE_PUBLIC_ORIGIN
+ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL
+ENV TANK_IMAGE_PUBLIC_ORIGIN=$TANK_IMAGE_PUBLIC_ORIGIN
 # Build-time fallback so Next.js static generation succeeds without a live DB
 ENV EMAIL_DELIVERY_MODE=disabled
 RUN npm run build
@@ -35,7 +39,8 @@ COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 
 # Keep scripts, source, Drizzle config, and full node_modules so Coolify/Dokploy
 # Scheduled Tasks can run `npm run check:offers`, `npm run sync:tanks`, and `npm run db:push`.
-COPY --from=deps --chown=nextjs:nodejs /app/node_modules ./node_modules
+# Omit --chown on node_modules (read-only at runtime) to keep Docker layer export fast.
+COPY --from=deps /app/node_modules ./node_modules
 COPY --from=builder --chown=nextjs:nodejs /app/scripts ./scripts
 COPY --from=builder --chown=nextjs:nodejs /app/src ./src
 COPY --from=builder --chown=nextjs:nodejs /app/tsconfig.json ./tsconfig.json
