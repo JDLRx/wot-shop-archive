@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
+import { unstable_noStore as noStore } from "next/cache";
 import Link from "next/link";
+import { isDatabaseConfigured } from "@/db";
 import { formatNation, formatTankType, TIER_ROMAN } from "@/lib/normalize";
 import { getTankDirectory, type TankDirectoryEntry } from "@/lib/queries";
 
 // Keep one small ISR page, refreshed on metadata changes or after 24 hours.
 export const revalidate = 86400;
-export const dynamic = "error";
 
 const title = "World of Tanks EU Tank Directory";
 const description =
@@ -20,6 +21,9 @@ export const metadata: Metadata = {
 };
 
 export default async function TankDirectoryPage() {
+  if (!isDatabaseConfigured()) {
+    noStore();
+  }
   const tanks = await getTankDirectory();
   const tanksByTier = new Map<number, TankDirectoryEntry[]>();
 

@@ -1,10 +1,15 @@
 import type { MetadataRoute } from "next";
+import { unstable_noStore as noStore } from "next/cache";
+import { isDatabaseConfigured } from "@/db";
 import { getSiteBaseUrl } from "@/lib/normalize";
 import { getSitemapTanks } from "@/lib/queries";
 
 export const revalidate = 7200;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  if (!isDatabaseConfigured()) {
+    noStore();
+  }
   const baseUrl = getSiteBaseUrl();
   const entries = await getSitemapTanks();
 
