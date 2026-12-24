@@ -2,8 +2,8 @@ name: Check WoT EU Tank Offers
 
 on:
   schedule:
-    # Every 2 hours
-    - cron: "0 */2 * * *"
+    # Every 2 hours at :17 UTC (off-peak minute to reduce GitHub scheduler delays/drops)
+    - cron: "17 */2 * * *"
   workflow_dispatch:
 
 jobs:
