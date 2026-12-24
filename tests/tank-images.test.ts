@@ -260,7 +260,8 @@ it("uses the website image mapping for the catalog, tank details, related tanks 
   const related = { ...metadata, tankId: 456, name: "Related", slug: "related" };
   await syncTankImages([tank, related]);
   mocks.cached.mockImplementation((key: string) => {
-    if (key === "tanks-with-sales") return { configured: true, tanks: [tank, related], freshness: {} };
+    if (key === "tanks-with-sales") return { configured: true, tanks: [tank, related] };
+    if (key === "data-freshness") return { lastCheckedAt: null, lastTankSyncAt: null };
     if (key === "tank-metadata-by-id") return metadata;
     if (key === "tank-sales") return [];
     if (key === "premium-tank-index-v2") return fixtureIndex(metadata, related);
@@ -302,7 +303,8 @@ it("renders desktop and mobile catalog images and the tank page with Blob URLs",
   };
   const related = { ...displayTank, tankId: 456, slug: "related", name: "Related" };
   mocks.cached.mockImplementation((key: string) => key === "tanks-with-sales"
-    ? { configured: true, tanks: [displayTank], freshness: { lastCheckedAt: null, lastTankSyncAt: null } }
+    ? { configured: true, tanks: [displayTank] }
+    : key === "data-freshness" ? { lastCheckedAt: null, lastTankSyncAt: null }
     : key === "tank-sales" ? [] : fixtureIndex(displayTank, related));
   const expected = `/api/tank-images/${immutableFilename()}`;
   const homepage = renderToStaticMarkup(await HomePage());

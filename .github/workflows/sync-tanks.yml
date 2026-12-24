@@ -40,3 +40,11 @@ jobs:
           curl -sS --fail-with-body --retry 3 --retry-all-errors --max-time 30 -X POST \
             -H "Authorization: Bearer ${CRON_SECRET}" \
             "https://wotalerts.com/api/cron/invalidate-catalog?kind=metadata"
+      - name: Refresh catalog sync timestamp
+        if: ${{ steps.tank-sync.outcome == 'success' && steps.tank-sync.outputs.catalog_changed != 'true' }}
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl -sS --fail-with-body --retry 3 --retry-all-errors --max-time 30 -X POST \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "https://wotalerts.com/api/cron/invalidate-catalog?kind=freshness"

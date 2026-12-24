@@ -2,7 +2,12 @@ import { cache } from "react";
 import { randomUUID } from "node:crypto";
 import { withWebsiteTankImages } from "@/lib/tank-images";
 import { unstable_cache } from "next/cache";
-import { CATALOG_CACHE_TAG, TANK_METADATA_CACHE_TAG, tankSalesCacheTag } from "@/lib/catalog-cache";
+import {
+  CATALOG_CACHE_TAG,
+  FRESHNESS_CACHE_TAG,
+  TANK_METADATA_CACHE_TAG,
+  tankSalesCacheTag,
+} from "@/lib/catalog-cache";
 import { and, asc, count, desc, eq, max, or, sql } from "drizzle-orm";
 import {
   getDb,
@@ -161,13 +166,11 @@ function serializeSale(s: {
 async function fetchTanksWithSalesUncached(includeTechTree: boolean): Promise<{
   configured: boolean;
   tanks: TankWithSaleSummary[];
-  freshness: DataFreshness;
 }> {
   if (!isDatabaseConfigured()) {
     return {
       configured: false,
       tanks: [],
-      freshness: { lastCheckedAt: null, lastTankSyncAt: null },
     };
   }
 
@@ -259,12 +262,9 @@ async function fetchTanksWithSalesUncached(includeTechTree: boolean): Promise<{
     JOIN stats s ON s.tank_id = l.tank_id
   `);
 
-  const statusQuery = db.select().from(syncStatus).catch(() => []);
-
-  const [rawTankRows, saleSummariesResult, statusRows] = await Promise.all([
+  const [rawTankRows, saleSummariesResult] = await Promise.all([
     tanksQuery,
     saleSummariesQuery,
-    statusQuery,
   ]);
 
   const tankRows = includeTechTree
@@ -341,6 +341,20 @@ async function fetchTanksWithSalesUncached(includeTechTree: boolean): Promise<{
     return a.name.localeCompare(b.name);
   });
 
+  return {
+    configured: true,
+    tanks: combined,
+  };
+}
+
+async function fetchDataFreshnessUncached(): Promise<DataFreshness> {
+  if (!isDatabaseConfigured()) {
+    return { lastCheckedAt: null, lastTankSyncAt: null };
+  }
+
+  const db = getDb();
+  const statusRows = await db.select().from(syncStatus).catch(() => []);
+
   // Use sync_status directly; only run fallback MAX queries if sync_status is missing a key
   const statusByKey = new Map(statusRows.map((r) => [r.key, r.lastRunAt]));
   let lastCheckedDate = statusByKey.get("offers_check") ?? null;
@@ -366,12 +380,8 @@ async function fetchTanksWithSalesUncached(includeTechTree: boolean): Promise<{
   }
 
   return {
-    configured: true,
-    tanks: combined,
-    freshness: {
-      lastCheckedAt: lastCheckedDate ? lastCheckedDate.toISOString() : null,
-      lastTankSyncAt: lastTankSyncDate ? lastTankSyncDate.toISOString() : null,
-    },
+    lastCheckedAt: lastCheckedDate ? lastCheckedDate.toISOString() : null,
+    lastTankSyncAt: lastTankSyncDate ? lastTankSyncDate.toISOString() : null,
   };
 }
 
@@ -384,10 +394,28 @@ const getCachedTanksWithSales = unstable_cache(
   }
 );
 
+const getCachedDataFreshness = unstable_cache(
+  fetchDataFreshnessUncached,
+  ["data-freshness"],
+  {
+    revalidate: 7200,
+    tags: [FRESHNESS_CACHE_TAG],
+  }
+);
+
+export const getDataFreshness = cache(async () => getCachedDataFreshness());
+
 export const getTanksWithSales = cache(
   async (options?: { includeTechTree?: boolean }) => {
-    const data = await getCachedTanksWithSales(Boolean(options?.includeTechTree));
-    return { ...data, tanks: await withWebsiteTankImages(data.tanks) };
+    const [data, freshness] = await Promise.all([
+      getCachedTanksWithSales(Boolean(options?.includeTechTree)),
+      getCachedDataFreshness(),
+    ]);
+    return {
+      configured: data.configured,
+      tanks: await withWebsiteTankImages(data.tanks),
+      freshness,
+    };
   }
 );
 
