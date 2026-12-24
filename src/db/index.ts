@@ -1,20 +1,40 @@
-import { neon } from "@neondatabase/serverless";
-import { drizzle, type NeonHttpDatabase } from "drizzle-orm/neon-http";
+import { Pool } from "pg";
+import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as schema from "./schema";
 
-let cachedDb: NeonHttpDatabase<typeof schema> | null = null;
+let cachedPool: Pool | null = null;
+let cachedDb: NodePgDatabase<typeof schema> | null = null;
 
-export function getDb(): NeonHttpDatabase<typeof schema> {
+export function getDb(): NodePgDatabase<typeof schema> {
   if (cachedDb) return cachedDb;
   const url = process.env.DATABASE_URL;
   if (!url) {
     throw new Error(
-      "DATABASE_URL is not set. Add your Neon PostgreSQL connection string to .env.local."
+      "DATABASE_URL is not set. Add your PostgreSQL connection string to .env.local."
     );
   }
-  const sql = neon(url);
-  cachedDb = drizzle(sql, { schema });
+  const max = Number(process.env.PGPOOL_MAX || "10");
+  cachedPool = new Pool({
+    connectionString: url,
+    max: Number.isFinite(max) && max > 0 ? max : 10,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+    allowExitOnIdle: true,
+  });
+  cachedPool.on("error", (err) => {
+    console.error("[db] Unexpected idle PostgreSQL client error:", err.message);
+  });
+  cachedDb = drizzle(cachedPool, { schema });
   return cachedDb;
+}
+
+export async function closeDb(): Promise<void> {
+  if (cachedPool) {
+    const pool = cachedPool;
+    cachedPool = null;
+    cachedDb = null;
+    await pool.end();
+  }
 }
 
 export function isDatabaseConfigured(): boolean {

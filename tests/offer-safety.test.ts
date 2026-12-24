@@ -66,6 +66,7 @@ it("uses a 15 second timeout for the feed and each article", async () => {
 
 const message = { to: "player@example.org", subject: "Test", html: "", text: "" };
 it("omits the recipient from the unconfigured SMTP warning", async () => {
+  vi.stubEnv("EMAIL_DELIVERY_MODE", "live");
   vi.stubEnv("SMTP_USER", "");
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   await sendEmail({ ...message, subject: "Reminder for " + message.to });
@@ -74,6 +75,7 @@ it("omits the recipient from the unconfigured SMTP warning", async () => {
 });
 
 it("limits SMTP connection, greeting and socket wait times", async () => {
+  vi.stubEnv("EMAIL_DELIVERY_MODE", "live");
   vi.stubEnv("SMTP_USER", "test");
   vi.stubEnv("SMTP_PASS", "test");
   mocks.transport.mockReturnValueOnce({ sendMail: vi.fn() });

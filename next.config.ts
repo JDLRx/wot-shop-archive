@@ -6,12 +6,12 @@ const isProd = process.env.NODE_ENV === "production";
 const contentSecurityPolicy = [
   "default-src 'self'",
   isProd
-    ? "script-src 'self' 'unsafe-inline' https://va.vercel-scripts.com"
-    : "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://va.vercel-scripts.com",
+    ? "script-src 'self' 'unsafe-inline'"
+    : "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
   ["img-src 'self' data: https://api.worldoftanks.eu https://*.wgcdn.co", getPublicTankImageOrigin()].filter(Boolean).join(" "),
   "font-src 'self' data:",
-  "connect-src 'self' https://vitals.vercel-insights.com",
+  "connect-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -39,6 +39,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  output: "standalone",
   poweredByHeader: false,
   images: {
     formats: ["image/avif", "image/webp"],

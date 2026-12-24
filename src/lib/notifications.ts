@@ -6,7 +6,12 @@ import {
   subscriptions,
   tanks,
 } from "@/db";
-import { isEmailConfigured, sendSaleAlertEmail } from "@/lib/email";
+import {
+  getEmailDeliveryMode,
+  getEmailRedirectTo,
+  isEmailConfigured,
+  sendSaleAlertEmail,
+} from "@/lib/email";
 import { sanitizeNotificationError } from "@/lib/notification-error";
 import { getSaleWindowState } from "@/lib/normalize";
 
@@ -19,6 +24,7 @@ export interface DispatchSummary {
   errors: number;
   deferredUpcoming?: boolean;
   suppressedExpired?: boolean;
+  suppressedDisabled?: boolean;
 }
 
 export { sanitizeNotificationError } from "@/lib/notification-error";
@@ -123,6 +129,36 @@ export async function dispatchSaleNotifications(
   }
 
   const alreadySentIds = new Set(existingLogs.map((l) => l.subscriptionId));
+  const deliveryMode = getEmailDeliveryMode();
+
+  if (deliveryMode === "disabled") {
+    console.warn(
+      `[notify] EMAIL_DELIVERY_MODE=disabled; suppressing ${subs.length} alert(s) for sale #${sale.id} (${tank.name})`
+    );
+    return {
+      saleId: sale.id,
+      tankName: tank.name,
+      attempted: 0,
+      sent: 0,
+      skippedAlreadySent: alreadySentIds.size,
+      errors: 0,
+      suppressedDisabled: true,
+    };
+  }
+
+  if (deliveryMode === "redirect" && !getEmailRedirectTo()) {
+    console.error(
+      `[notify] EMAIL_DELIVERY_MODE=redirect requires a valid EMAIL_REDIRECT_TO; refusing to dispatch sale #${sale.id} (${tank.name})`
+    );
+    return {
+      saleId: sale.id,
+      tankName: tank.name,
+      attempted: subs.length,
+      sent: 0,
+      skippedAlreadySent: alreadySentIds.size,
+      errors: subs.length,
+    };
+  }
 
   let sent = 0;
   let skippedAlreadySent = 0;
@@ -130,6 +166,13 @@ export async function dispatchSaleNotifications(
 
   for (const sub of subs) {
     if (alreadySentIds.has(sub.id)) {
+      skippedAlreadySent++;
+      continue;
+    }
+
+    // In shadow redirect mode, send at most 1 sample alert per sale to the test inbox
+    // so a cloned production DB with many subscribers does not flood the inbox or SMTP quota.
+    if (deliveryMode === "redirect" && sent >= 1) {
       skippedAlreadySent++;
       continue;
     }

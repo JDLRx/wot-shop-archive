@@ -17,6 +17,29 @@ export interface EmailMessage {
   headers?: Record<string, string>;
 }
 
+export type EmailDeliveryMode = "disabled" | "redirect" | "live";
+
+const SIMPLE_EMAIL_PATTERN = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+
+/**
+ * Fail-closed email delivery mode.
+ * Defaults to "disabled" whenever unset or invalid so shadow/staging instances
+ * can never accidentally email real subscribers.
+ */
+export function getEmailDeliveryMode(): EmailDeliveryMode {
+  const raw = process.env.EMAIL_DELIVERY_MODE?.trim().toLowerCase();
+  if (raw === "live" || raw === "redirect" || raw === "disabled") {
+    return raw;
+  }
+  return "disabled";
+}
+
+export function getEmailRedirectTo(): string | null {
+  const raw = process.env.EMAIL_REDIRECT_TO?.trim();
+  if (!raw || !SIMPLE_EMAIL_PATTERN.test(raw)) return null;
+  return raw;
+}
+
 let cachedTransporter: nodemailer.Transporter | null = null;
 
 export function isEmailConfigured(): boolean {
@@ -61,9 +84,38 @@ export function getAppUrl(): string {
 }
 
 /**
- * Isolated email sender wrapper using SMTP (Nodemailer).
+ * Isolated email sender wrapper using SMTP (Nodemailer) with fail-closed
+ * EMAIL_DELIVERY_MODE protection (disabled | redirect | live).
  */
 export async function sendEmail(msg: EmailMessage): Promise<void> {
+  const mode = getEmailDeliveryMode();
+  if (mode === "disabled") {
+    console.warn(
+      "[email] Delivery disabled (EMAIL_DELIVERY_MODE=disabled). Skipping:",
+      sanitizeNotificationError(msg.subject)
+    );
+    return;
+  }
+
+  let targetTo = msg.to;
+  let targetSubject = msg.subject;
+  let targetHeaders = msg.headers;
+
+  if (mode === "redirect") {
+    const redirectTo = getEmailRedirectTo();
+    if (!redirectTo) {
+      throw new Error(
+        "EMAIL_DELIVERY_MODE=redirect requires a valid EMAIL_REDIRECT_TO address."
+      );
+    }
+    targetTo = redirectTo;
+    targetSubject = `[SHADOW] ${msg.subject}`;
+    targetHeaders = {
+      ...msg.headers,
+      "X-WoTAlerts-Shadow-Mode": "redirect",
+    };
+  }
+
   const from =
     process.env.EMAIL_FROM ||
     `WoTAlerts <${process.env.SMTP_USER ?? "noreply@localhost"}>`;
@@ -71,7 +123,7 @@ export async function sendEmail(msg: EmailMessage): Promise<void> {
   if (!isEmailConfigured()) {
     console.warn(
       "[email] SMTP not configured. Skipping delivery:",
-      sanitizeNotificationError(msg.subject)
+      sanitizeNotificationError(targetSubject)
     );
     return;
   }
@@ -85,11 +137,11 @@ export async function sendEmail(msg: EmailMessage): Promise<void> {
   await transporter.sendMail({
     from,
     ...(replyTo ? { replyTo } : {}),
-    to: msg.to,
-    subject: msg.subject,
+    to: targetTo,
+    subject: targetSubject,
     text: msg.text,
     html: msg.html,
-    headers: msg.headers,
+    headers: targetHeaders,
   });
 }
 

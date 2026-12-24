@@ -2,7 +2,7 @@ import "dotenv/config";
 import { config as loadEnv } from "dotenv";
 import { sql } from "drizzle-orm";
 import { appendFileSync } from "node:fs";
-import { getDb, syncStatus, tanks } from "../src/db";
+import { closeDb, getDb, syncStatus, tanks } from "../src/db";
 import { fetchAllWargamingTanks } from "../src/lib/wargaming";
 import { isTankImageStorageConfigured, syncTankImages } from "../src/lib/tank-images";
 
@@ -30,7 +30,7 @@ async function main() {
   );
 
   if (dryRun) {
-    console.log("--dry-run enabled; skipping database and Blob writes.");
+    console.log("--dry-run enabled; skipping database and image storage writes.");
     console.log("Sample vehicles:", allTanks.slice(0, 5));
     return;
   }
@@ -38,7 +38,7 @@ async function main() {
   let catalogChanged = false;
   async function synchronizeImages() {
     if (!isTankImageStorageConfigured()) {
-      if (imagesOnly) throw new Error("BLOB_READ_WRITE_TOKEN is required for --images-only.");
+      if (imagesOnly) throw new Error("TANK_IMAGES_DIR is required for --images-only.");
       console.log("Tank image storage is not configured; skipping image sync.");
       return;
     }
@@ -115,6 +115,11 @@ async function main() {
     console.log(`Synced ${allTanks.length} tanks into PostgreSQL.`);
     await synchronizeImages();
   } finally {
+    try {
+      await closeDb();
+    } catch {
+      // Ignore pool shutdown errors during exit.
+    }
     if (process.env.GITHUB_OUTPUT) {
       appendFileSync(process.env.GITHUB_OUTPUT, `catalog_changed=${catalogChanged}\n`);
     }

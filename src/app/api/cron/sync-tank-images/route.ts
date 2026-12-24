@@ -11,7 +11,7 @@ export const maxDuration = 60;
 
 export async function POST(request: Request): Promise<Response> {
   if (!verifyCronSecret(request)) return Response.json({ error: "Unauthorized" }, { status: 401 });
-  if (!isTankImageStorageConfigured()) return Response.json({ ok: true, skipped: "Blob not configured" });
+  if (!isTankImageStorageConfigured()) return Response.json({ ok: true, skipped: "Tank image storage not configured" });
   if (!isDatabaseConfigured()) return Response.json({ error: "Database is not configured" }, { status: 503 });
 
   try {

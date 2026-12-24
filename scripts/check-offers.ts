@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { config as loadEnv } from "dotenv";
+import { closeDb } from "../src/db";
 import { runCheckOffers } from "../src/lib/check-offers-runner";
 import { withOfferCheckLease } from "../src/lib/offer-check-lease";
 
@@ -9,9 +10,17 @@ async function main() {
   const dryRun = process.argv.includes("--dry-run");
   const forceAll = process.argv.includes("--force");
   const run = () => runCheckOffers({ dryRun, forceAll });
-  const report = await (dryRun ? run() : withOfferCheckLease(run));
-  if (report.rssError || report.pendingNotificationRuns.some((run) => run.errors > 0)) {
-    process.exitCode = 1;
+  try {
+    const report = await (dryRun ? run() : withOfferCheckLease(run));
+    if (report.rssError || report.pendingNotificationRuns.some((run) => run.errors > 0)) {
+      process.exitCode = 1;
+    }
+  } finally {
+    try {
+      await closeDb();
+    } catch {
+      // Ignore pool shutdown errors during exit.
+    }
   }
 }
 

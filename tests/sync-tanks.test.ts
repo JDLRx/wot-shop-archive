@@ -10,7 +10,7 @@ vi.mock("@/lib/tank-images", () => ({
   isTankImageStorageConfigured: mocks.storageConfigured,
   syncTankImages: mocks.syncImages,
 }));
-vi.mock("@/db", async () => ({ ...(await import("@/db/schema")), getDb: mocks.getDb }));
+vi.mock("@/db", async () => ({ ...(await import("@/db/schema")), getDb: mocks.getDb, closeDb: async () => {} }));
 
 const premium = { tankId: 1, name: "Premium", isPremium: true, isGift: false, bigIcon: null };
 const gift = { tankId: 2, name: "Gift", isPremium: false, isGift: true, bigIcon: null };
@@ -54,10 +54,10 @@ it("image-only CLI never accesses the database", async () => {
   expect(mocks.write).not.toHaveBeenCalled();
 });
 
-it("dry-run mode makes no database or Blob writes", async () => {
+it("dry-run mode makes no database or image storage writes", async () => {
   process.argv = ["node", "scripts/sync-tanks.ts", "--images-only", "--dry-run"];
   await import("../scripts/sync-tanks");
-  await vi.waitFor(() => expect(console.log).toHaveBeenCalledWith("--dry-run enabled; skipping database and Blob writes."));
+  await vi.waitFor(() => expect(console.log).toHaveBeenCalledWith("--dry-run enabled; skipping database and image storage writes."));
   expect(mocks.getDb).not.toHaveBeenCalled();
   expect(mocks.syncImages).not.toHaveBeenCalled();
 });
