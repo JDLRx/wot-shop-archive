@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { isDatabaseConfigured } from "@/db";
 import { runCheckOffers } from "@/lib/check-offers-runner";
-import { invalidateTankSales } from "@/lib/catalog-cache";
+import { invalidateFreshness, invalidateTankSales } from "@/lib/catalog-cache";
 import { OfferCheckBusyError, withOfferCheckLease } from "@/lib/offer-check-lease";
 import { verifyCronSecret } from "@/lib/security";
 
@@ -42,6 +42,8 @@ export async function POST(request: Request) {
     if (report.rssError !== null) {
       return NextResponse.json({ ok: false, ...report }, { status: 503 });
     }
+
+    if (!dryRun) invalidateFreshness();
 
     return NextResponse.json({
       ok: true,

@@ -221,7 +221,7 @@ it("updates successful cron health and prunes only stale unverified issues", asy
   const prune = queries.find((q) => q.sql.startsWith('delete from "subscriptions"'))!;
   expect(prune.sql).toMatch(/"verified" = .*coalesce\(.*"last_verification_sent_at", .*"created_at"\) < /);
   expect(prune.args).toEqual([false, cutoff]);
-  expect(revalidateTag).not.toHaveBeenCalled();
+  expect(vi.mocked(revalidateTag).mock.calls).toEqual([["freshness"]]);
 });
 
 it.each([false, true])("invalidates a committed sale even if notification recovery fails: %s", async (fails) => {
@@ -238,7 +238,9 @@ it.each([false, true])("invalidates a committed sale even if notification recove
   const response = await cron(request({}));
   expect(response.status).toBe(fails ? 500 : 200);
   if (!fails) expect(await response.json()).toMatchObject({ totalNewSales: 1, changedTankIds: [1] });
-  expect(vi.mocked(revalidateTag).mock.calls).toEqual([["tank-sales:1"], ["catalog"]]);
+  expect(vi.mocked(revalidateTag).mock.calls).toEqual(
+    fails ? [["tank-sales:1"], ["catalog"]] : [["tank-sales:1"], ["catalog"], ["freshness"]]
+  );
 });
 
 it("prevents simultaneous offer checks and disables the old hosted scanner in offload mode", async () => {
@@ -267,9 +269,23 @@ it("recovers committed offloaded sales using a durable watermark and advances on
   rows.push([[old]], [[1], [2]]);
   const callback = request({});
   expect((await invalidateCatalog(callback)).status).toBe(200);
-  expect(vi.mocked(revalidateTag).mock.calls).toEqual([["tank-sales:1"], ["tank-sales:2"], ["catalog"]]);
+  expect(vi.mocked(revalidateTag).mock.calls).toEqual([["tank-sales:1"], ["tank-sales:2"], ["catalog"], ["freshness"]]);
   expect(queries[1].sql).toContain('"sales"."created_at"');
   expect(queries[2].args).toContain("offer_cache_invalidation");
+  vi.mocked(revalidateTag).mockClear();
+  rows.push([[old]], []);
+  expect((await invalidateCatalog(request({}))).status).toBe(200);
+  expect(vi.mocked(revalidateTag).mock.calls).toEqual([["freshness"]]);
+  vi.mocked(revalidateTag).mockClear();
+  expect((await invalidateCatalog(new Request("https://example.org/api?kind=freshness", {
+    method: "POST", headers: { authorization: "Bearer test-secret" },
+  }))).status).toBe(200);
+  expect(vi.mocked(revalidateTag).mock.calls).toEqual([["freshness"]]);
+  vi.mocked(revalidateTag).mockClear();
+  expect((await invalidateCatalog(new Request("https://example.org/api?kind=metadata", {
+    method: "POST", headers: { authorization: "Bearer test-secret" },
+  }))).status).toBe(200);
+  expect(vi.mocked(revalidateTag).mock.calls).toEqual([["tank-metadata"], ["catalog"], ["freshness"]]);
   vi.mocked(revalidateTag).mockImplementationOnce(() => { throw new Error("temporary cache failure"); });
   const count = queries.length;
   rows.push([[old]], [[1]]);

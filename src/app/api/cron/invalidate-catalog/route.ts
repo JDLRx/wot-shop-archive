@@ -1,7 +1,7 @@
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { revalidateTag } from "next/cache";
 import { getDb, isDatabaseConfigured, sales, syncStatus } from "@/db";
-import { CATALOG_CACHE_TAG, invalidateTankSales, TANK_METADATA_CACHE_TAG } from "@/lib/catalog-cache";
+import { CATALOG_CACHE_TAG, invalidateFreshness, invalidateTankSales, TANK_METADATA_CACHE_TAG } from "@/lib/catalog-cache";
 import { verifyCronSecret } from "@/lib/security";
 import { z } from "zod";
 
@@ -16,7 +16,7 @@ const ChangedTanks = z.object({ tankIds: z.array(z.number().int().positive().max
 export async function POST(request: Request) {
   if (!verifyCronSecret(request)) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const kind = new URL(request.url).searchParams.get("kind") ?? "sales";
-  if (kind !== "sales" && kind !== "metadata" && kind !== "tanks") {
+  if (kind !== "sales" && kind !== "metadata" && kind !== "tanks" && kind !== "freshness") {
     return Response.json({ error: "Invalid invalidation kind" }, { status: 400 });
   }
   if (!isDatabaseConfigured()) return Response.json({ error: "Database not configured" }, { status: 503 });
@@ -31,10 +31,15 @@ export async function POST(request: Request) {
       invalidateTankSales(parsed.data.tankIds);
       return Response.json({ ok: true });
     }
+    if (kind === "freshness") {
+      invalidateFreshness();
+      return Response.json({ ok: true });
+    }
     if (kind === "metadata") {
       // Canonical slugs and related tank lists share this metadata.
       revalidateTag(TANK_METADATA_CACHE_TAG);
       revalidateTag(CATALOG_CACHE_TAG);
+      invalidateFreshness();
       return Response.json({ ok: true });
     }
 
@@ -46,6 +51,7 @@ export async function POST(request: Request) {
     const changed = await db.selectDistinct({ tankId: sales.tankId }).from(sales)
       .where(and(gte(sales.createdAt, since), lt(sales.createdAt, until)));
     invalidateTankSales(changed.map(({ tankId }) => tankId));
+    invalidateFreshness();
 
     // Advance only after invalidating. The overlap covers a sale committed
     // during the scan and retries after a worker or callback failure.

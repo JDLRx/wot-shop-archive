@@ -2,8 +2,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { drizzle } from "drizzle-orm/pg-proxy";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { getTankBySlug, getTankDetail, getTankDirectory } from "@/lib/queries";
-import { invalidateTankSales, tankSalesCacheTag, TANK_METADATA_CACHE_TAG } from "@/lib/catalog-cache";
+import { getTankBySlug, getTankDetail, getTankDirectory, getTanksWithSales } from "@/lib/queries";
+import {
+  FRESHNESS_CACHE_TAG,
+  invalidateFreshness,
+  invalidateTankSales,
+  tankSalesCacheTag,
+  TANK_METADATA_CACHE_TAG,
+} from "@/lib/catalog-cache";
 import { revalidateTag } from "next/cache";
 import TankDirectoryPage, { metadata, revalidate } from "@/app/tanks/page";
 
@@ -40,6 +46,8 @@ const start = "2026-12-22T13:00:00.000Z";
 const end = "2026-12-22T14:00:00.000Z";
 const sale = (tankId: number, price: string) => [tankId * 10, tankId, "premium_shop", price, "EUR", price, start, end, "rss_auto", "Offer", null, null];
 let price = "10";
+let lastChecked = "2026-12-22T10:00:00.000Z";
+let lastTankSync = "2026-12-21T04:23:00.000Z";
 const reads: string[] = [];
 let directoryRows: Array<[number, string, number, string, string]>;
 
@@ -49,6 +57,8 @@ beforeEach(() => {
   mocks.images.mockClear();
   reads.length = 0;
   price = "10";
+  lastChecked = "2026-12-22T10:00:00.000Z";
+  lastTankSync = "2026-12-21T04:23:00.000Z";
   directoryRows = [
     [43521, "IS-6 FL", 8, "ussr", "heavyTank"],
     [54657, "Bofors Tornvagn", 8, "sweden", "heavyTank"],
@@ -57,7 +67,20 @@ beforeEach(() => {
   ];
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-22T12:59:00Z"));
-  mocks.database.mockReturnValue(drizzle(async (query, params) => {
+  const db = drizzle(async (query, params) => {
+    if (query.includes('from "sync_status"')) {
+      reads.push("sync_status");
+      return {
+        rows: [
+          ["offers_check", lastChecked, "Checked RSS feed; no new articles."],
+          ["tank_sync", lastTankSync, "Synced catalog."],
+        ],
+      };
+    }
+    if (query.includes("WITH stats AS")) {
+      reads.push("catalog_sales");
+      return { rows: [] };
+    }
     if (query.includes('from "sales"')) {
       const id = Number(params[0]);
       reads.push(`sales:${id}`);
@@ -70,6 +93,14 @@ beforeEach(() => {
         expect(query).toContain('order by "tanks"."tank_id" asc');
         return { rows: directoryRows };
       }
+      if (query.includes('order by "tanks"."tier" desc')) {
+        reads.push("catalog_tanks");
+        return {
+          rows: [first, second].map(([tankId, name, shortName, tier, nation, type, , , priceGold, bigIcon, watchersCount]) => [
+            tankId, name, shortName, tier, nation, type, priceGold, bigIcon, watchersCount,
+          ]),
+        };
+      }
       if (query.includes('where "tanks"."tank_id"')) {
         reads.push(`metadata:${params[0]}`);
         return { rows: [first, second].filter((row) => row[0] === params[0]) };
@@ -78,7 +109,12 @@ beforeEach(() => {
       return { rows: [first, second] };
     }
     throw new Error("Unexpected fixture query " + query);
-  }));
+  });
+  const origExecute = db.execute.bind(db);
+  db.execute = (async (...args: Parameters<typeof origExecute>) => ({
+    rows: await origExecute(...args),
+  })) as unknown as typeof db.execute;
+  mocks.database.mockReturnValue(db);
 });
 
 afterEach(() => {
@@ -168,4 +204,26 @@ it("server-renders every canonical directory link with its own page canonical", 
   expect(revalidate).toBe(86400);
   expect(reads).toEqual(["directory"]);
   expect(mocks.images).not.toHaveBeenCalled();
+});
+
+it("refreshes sync freshness without re-querying the cached tank catalog", async () => {
+  const initial = await getTanksWithSales();
+  expect(initial.freshness).toEqual({
+    lastCheckedAt: "2026-12-22T10:00:00.000Z",
+    lastTankSyncAt: "2026-12-21T04:23:00.000Z",
+  });
+  expect([...reads].sort()).toEqual(["catalog_sales", "catalog_tanks", "sync_status"]);
+  reads.length = 0;
+
+  lastChecked = "2026-12-22T12:17:00.000Z";
+  invalidateFreshness();
+  expect(mocks.invalidate.mock.calls).toEqual([[FRESHNESS_CACHE_TAG]]);
+
+  const updated = await getTanksWithSales();
+  expect(updated.freshness).toEqual({
+    lastCheckedAt: "2026-12-22T12:17:00.000Z",
+    lastTankSyncAt: "2026-12-21T04:23:00.000Z",
+  });
+  expect(updated.tanks).toHaveLength(2);
+  expect(reads).toEqual(["sync_status"]);
 });
