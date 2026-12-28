@@ -3,6 +3,7 @@ import { config as loadEnv } from "dotenv";
 import { sql } from "drizzle-orm";
 import { appendFileSync } from "node:fs";
 import { closeDb, getDb, syncStatus, tanks } from "../src/db";
+import { invalidateLocalAppCache } from "../src/lib/internal-cache-invalidate";
 import { fetchAllWargamingTanks } from "../src/lib/wargaming";
 import { isTankImageStorageConfigured, syncTankImages } from "../src/lib/tank-images";
 
@@ -114,6 +115,7 @@ async function main() {
 
     console.log(`Synced ${allTanks.length} tanks into PostgreSQL.`);
     await synchronizeImages();
+    await invalidateLocalAppCache(catalogChanged ? "metadata" : "freshness");
   } finally {
     try {
       await closeDb();

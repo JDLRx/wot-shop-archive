@@ -154,6 +154,54 @@ export interface FetchedArticleResult {
 export async function fetchArticleHtmlWithMeta(
   url: string
 ): Promise<FetchedArticleResult> {
+  const proxyUrl = process.env.ARTICLE_FETCH_PROXY_URL?.trim();
+  if (proxyUrl) {
+    const proxySecret = process.env.ARTICLE_FETCH_PROXY_SECRET?.trim();
+    if (!proxySecret) {
+      throw new Error(
+        "ARTICLE_FETCH_PROXY_SECRET is required when ARTICLE_FETCH_PROXY_URL is set."
+      );
+    }
+
+    const res = await fetch(proxyUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${proxySecret}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ url }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(20000),
+    });
+
+    if (!res.ok) {
+      throw new Error(`Article fetch proxy failed for ${url} (${res.status})`);
+    }
+
+    const payload = (await res.json()) as {
+      status?: unknown;
+      finalUrl?: unknown;
+      html?: unknown;
+    };
+    if (typeof payload.status !== "number" || typeof payload.html !== "string") {
+      throw new Error(
+        `Article fetch proxy returned an invalid payload for ${url}`
+      );
+    }
+    if (payload.status < 200 || payload.status >= 300) {
+      throw new Error(`Failed to fetch article ${url} (${payload.status})`);
+    }
+
+    return {
+      html: payload.html,
+      status: payload.status,
+      finalUrl:
+        typeof payload.finalUrl === "string" && payload.finalUrl
+          ? payload.finalUrl
+          : url,
+    };
+  }
+
   const res = await fetch(url, {
     headers: {
       "User-Agent": "WoTAlerts/1.0 (+https://wotalerts.com)",

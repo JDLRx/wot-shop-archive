@@ -2,6 +2,7 @@ import "dotenv/config";
 import { config as loadEnv } from "dotenv";
 import { closeDb } from "../src/db";
 import { runCheckOffers } from "../src/lib/check-offers-runner";
+import { invalidateLocalAppCache } from "../src/lib/internal-cache-invalidate";
 import { withOfferCheckLease } from "../src/lib/offer-check-lease";
 
 loadEnv({ path: ".env.local", override: false });
@@ -12,6 +13,9 @@ async function main() {
   const run = () => runCheckOffers({ dryRun, forceAll });
   try {
     const report = await (dryRun ? run() : withOfferCheckLease(run));
+    if (!dryRun && !report.rssError) {
+      await invalidateLocalAppCache("sales");
+    }
     if (report.rssError || report.pendingNotificationRuns.some((run) => run.errors > 0)) {
       process.exitCode = 1;
     }
