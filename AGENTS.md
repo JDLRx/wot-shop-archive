@@ -10,6 +10,7 @@ Start with the affected symbol and its tests. Open a guide only when you need mo
 | Jobs, catalog, data flow | `src/lib/check-offers-runner.ts`, `src/lib/queries.ts` | [Architecture](docs/architecture.md) |
 | Database schema, migrations | `src/db/schema.ts`, `drizzle.config.ts` | [Architecture](docs/architecture.md) |
 | Sync, images, CPU caching | `scripts/sync-tanks.ts`, `src/lib/tank-images.ts`, `src/lib/catalog-cache.ts` | [Vercel CPU](docs/vercel-cpu-optimization.md) |
+| VPS, Dokploy, services, monitoring | `docs/infrastructure.md`, `services/article-fetcher/` | [Infrastructure](docs/infrastructure.md) |
 
 ## Keep output focused
 
