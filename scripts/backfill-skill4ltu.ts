@@ -145,14 +145,18 @@ async function main() {
 
   // Simulate the same inserts in dry runs so phase C sees phase B's coverage.
   const plannedInserts: NewSale[] = [];
-  async function save(row: Omit<NewSale, "notifiedAt"> & { sourceUrl: string | null }) {
+  async function save(
+    row: Omit<NewSale, "notifiedAt" | "endingNotifiedAt"> & {
+      sourceUrl: string | null;
+    }
+  ) {
     const { tankId, startsAt, sourceUrl } = row;
     if (sourceUrl !== null) {
       if (!sourceUrl.startsWith("https://worldoftanks.eu/")) throw new Error("Invalid EU source");
       if (existingUrlsByTank.get(tankId)?.has(sourceUrl)) return;
     }
     const now = new Date();
-    const sale = { ...row, notifiedAt: now };
+    const sale = { ...row, notifiedAt: now, endingNotifiedAt: now };
     if (!dryRun) {
       const insert = db.insert(sales).values(sale);
       const query = sourceUrl

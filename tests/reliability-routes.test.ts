@@ -112,7 +112,9 @@ it.each([false, true])("persists manual notification intent for notifySubscriber
   expect(response.status).toBe(200);
   const insert = queries[1];
   expect(insert.sql).toContain('"notified_at"');
-  expect(insert.args.at(-1)).toBe(notifySubscribers ? null : now.toISOString());
+  expect(insert.sql).toContain('"ending_notified_at"');
+  const expected = notifySubscribers ? null : now.toISOString();
+  expect(insert.args.slice(-2)).toEqual([expected, expected]);
   expect(mocks.dispatch).toHaveBeenCalledTimes(notifySubscribers ? 1 : 0);
 });
 

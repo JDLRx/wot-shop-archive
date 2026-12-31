@@ -478,7 +478,16 @@ export function formatChannel(channel: string): string {
 /** Assumed sale duration when an offer article does not specify an end date. */
 export const UNKNOWN_SALE_END_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** Lead time before a sale ends when the "ending soon" reminder becomes due. */
+export const ENDING_SOON_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 export type SaleWindowState = "upcoming" | "active" | "expired";
+
+export type EndingSoonWindowState =
+  | "not_applicable"
+  | "too_early"
+  | "due"
+  | "expired";
 
 /**
  * Shared rule used by catalog, detail pages, and email alert delivery to
@@ -500,6 +509,31 @@ export function getSaleWindowState(
       : startMs + UNKNOWN_SALE_END_MS;
 
   return nowMs <= effectiveEndMs ? "active" : "expired";
+}
+
+/**
+ * Determine whether a sale is eligible for its 24-hour "ending soon" reminder.
+ * Requires an explicit endsAt and a total duration longer than 24 hours so
+ * unknown-end offers and <=24h flash sales do not send misleading or redundant reminders.
+ */
+export function getEndingSoonWindowState(
+  sale: { startsAt: Date | string; endsAt?: Date | string | null },
+  now = new Date()
+): EndingSoonWindowState {
+  if (!sale.endsAt) return "not_applicable";
+  const startMs = new Date(sale.startsAt).getTime();
+  const endMs = new Date(sale.endsAt).getTime();
+  const nowMs = now.getTime();
+  if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs < startMs) {
+    return "not_applicable";
+  }
+  if (endMs - startMs <= ENDING_SOON_WINDOW_MS) {
+    return "not_applicable";
+  }
+  if (nowMs >= endMs) return "expired";
+  if (startMs > nowMs) return "too_early";
+  if (endMs - nowMs <= ENDING_SOON_WINDOW_MS) return "due";
+  return "too_early";
 }
 
 /**

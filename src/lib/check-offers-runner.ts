@@ -259,14 +259,19 @@ export async function runCheckOffers(options?: {
     if (!db || dryRun) return;
     report.pendingNotificationRuns = await dispatchPendingSaleNotifications(now);
     for (const res of report.pendingNotificationRuns) {
+      const label =
+        res.notificationType === "ending_soon" ? "Ending-soon alerts" : "Alerts";
+      const statusSuffix = res.deferredUpcoming
+        ? " (deferred upcoming)"
+        : res.deferredTooEarly
+          ? " (deferred too early)"
+          : res.suppressedExpired
+            ? " (suppressed expired)"
+            : res.suppressedNotApplicable
+              ? " (suppressed not applicable)"
+              : "";
       console.log(
-        `     @ Alerts for ${res.tankName}: sent=${res.sent}, skipped=${res.skippedAlreadySent}, errors=${res.errors}${
-          res.deferredUpcoming
-            ? " (deferred upcoming)"
-            : res.suppressedExpired
-              ? " (suppressed expired)"
-              : ""
-        }`
+        `     @ ${label} for ${res.tankName}: sent=${res.sent}, skipped=${res.skippedAlreadySent}, errors=${res.errors}${statusSuffix}`
       );
     }
     await pruneStaleRecords(db, now);

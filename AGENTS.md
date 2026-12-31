@@ -15,6 +15,6 @@ Start with the affected symbol and its tests. Open a guide only when you need mo
 
 - Search first, e.g. `rg -n 'dispatchSaleNotifications' src tests`. Inspect the matching function and expand to callers, schema or related flows as needed.
 - In PowerShell, use `Get-Content src/lib/notifications.ts | Select-Object -Skip 37 -First 30` for a slice. Adjust offsets to current search results.
-- Never run `db:push` or live sync/backfill scripts against production. Skip generated files and full logs unless needed.
+- Only run `db:push` or live sync/backfill scripts against production when explicitly requested by the user. Skip generated files and full logs unless needed.
 - For code changes, start with a focused test, e.g. `npm test -- tests/ai-verifier.test.ts`. Check failures and exit status. Run `npm run typecheck` and broaden to `npm test` for shared behavior. Summarize results and any gaps.
 - Use fixtures, mocked services and isolated test data. Keep credentials and subscriber details out of output.

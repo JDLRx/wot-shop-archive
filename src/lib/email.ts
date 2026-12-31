@@ -133,7 +133,7 @@ export async function sendVerificationEmail(params: {
       `Confirm your alert here:`,
       verifyUrl,
       "",
-      `Once confirmed, WoTAlerts checks official World of Tanks EU offers every 2 hours and emails you automatically when ${params.tankName} returns.`,
+      `Once confirmed, WoTAlerts checks official World of Tanks EU offers every 2 hours, emails you automatically when ${params.tankName} returns, and sends a reminder 24 hours before the sale ends.`,
       "",
       `If you did not request this, you can ignore this message or cancel it here:`,
       unsubUrl,
@@ -173,7 +173,7 @@ export async function sendVerificationEmail(params: {
                 Confirm your ${escapeHtml(params.tankName)} alert
               </h1>
               <p style="margin:0 0 18px;font-size:14px;color:#a1a1aa;line-height:1.6;">
-                Click below to confirm. We check official World of Tanks EU offers every 2 hours and notify you automatically when this tank returns.
+                Click below to confirm. We check official World of Tanks EU offers every 2 hours, notify you automatically when this tank returns, and send a reminder 24 hours before the sale ends.
               </p>
               <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="background:#1e2028;border:1px solid #2e323d;border-radius:10px;margin:0 0 22px;">
                 <tr>
@@ -224,7 +224,7 @@ export async function sendVerificationEmail(params: {
   });
 }
 
-export async function sendSaleAlertEmail(params: {
+export interface SaleAlertEmailParams {
   to: string;
   tankName: string;
   tankTier: number;
@@ -238,12 +238,48 @@ export async function sendSaleAlertEmail(params: {
   endsAt: Date | null;
   sourceUrl: string | null;
   unsubscribeToken: string;
-}): Promise<void> {
+}
+
+export interface SaleEndingSoonEmailParams
+  extends Omit<SaleAlertEmailParams, "endsAt"> {
+  endsAt: Date;
+  now?: Date;
+}
+
+function formatEndingSoonRemaining(
+  endsAt: Date,
+  now = new Date()
+): { short: string; long: string } {
+  const remainingMs = Math.max(0, endsAt.getTime() - now.getTime());
+  const hourMs = 60 * 60 * 1000;
+  if (remainingMs < hourMs) {
+    return { short: "< 1h", long: "less than 1 hour" };
+  }
+  const hours = Math.min(24, Math.max(1, Math.round(remainingMs / hourMs)));
+  return {
+    short: `~${hours}h`,
+    long: hours === 1 ? "about 1 hour" : `about ${hours} hours`,
+  };
+}
+
+function buildSaleEmailLayout(options: {
+  params: SaleAlertEmailParams;
+  subject: string;
+  badgeStyle: string;
+  badgeText: string;
+  headline: string;
+  intro: string;
+  priceAccentColor: string;
+  ctaStyle: string;
+  extraRowsHtml?: string;
+  textIntro: string;
+  textExtraLines?: string[];
+}): EmailMessage {
+  const { params } = options;
   const baseUrl = getAppUrl();
   const unsubUrl = `${baseUrl}/api/unsubscribe?token=${encodeURIComponent(params.unsubscribeToken)}`;
   const tierLabel = TIER_ROMAN[params.tankTier] ?? String(params.tankTier);
   const channelLabel = formatChannel(params.channel);
-  const isLootBoxes = params.channel === "loot_boxes";
   const logoUrl = `${baseUrl}/favicon-96x96.png`;
   const tankIconUrl = getHostedTankImageUrl(baseUrl, params.tankId, params.tankBigIcon);
   const metaParts = [
@@ -259,29 +295,18 @@ export async function sendSaleAlertEmail(params: {
     : "Check official offer";
   const offerLink = sanitizeHttpUrl(params.sourceUrl) || baseUrl;
 
-  const subject = isLootBoxes
-    ? `In Loot Boxes now: Tier ${tierLabel} ${params.tankName} (WoT EU) — WoTAlerts`
-    : `On sale now: Tier ${tierLabel} ${params.tankName} (WoT EU) — WoTAlerts`;
-
-  const badgeStyle = isLootBoxes
-    ? "background:#2b1630;color:#e879f9;border:1px solid #6b21a8;"
-    : "background:#132c24;color:#34d399;border:1px solid #1d5c45;";
-  const badgeText = isLootBoxes ? "&#9679; IN LOOT BOXES" : "&#9679; ON SALE NOW";
-  const headline = isLootBoxes
-    ? `${escapeHtml(params.tankName)} is in Loot Boxes`
-    : `${escapeHtml(params.tankName)} is back in the shop`;
-
-  await sendEmail({
+  return {
     to: params.to,
-    subject,
+    subject: options.subject,
     headers: {
       "List-Unsubscribe": `<${unsubUrl}>`,
       "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
       "Auto-Submitted": "auto-generated",
     },
     text: [
-      `Tier ${tierLabel} ${params.tankName} is available on World of Tanks EU.`,
+      options.textIntro,
       "",
+      ...(options.textExtraLines ?? []),
       `Channel: ${channelLabel}`,
       params.priceLabel ? `Price: ${params.priceLabel}` : "",
       `Starts: ${startStr}`,
@@ -316,7 +341,7 @@ export async function sendSaleAlertEmail(params: {
                     </table>
                   </td>
                   <td align="right" valign="middle">
-                    <span style="display:inline-block;${badgeStyle}font-size:10px;font-weight:700;letter-spacing:0.06em;padding:3px 9px;border-radius:999px;">${badgeText}</span>
+                    <span style="display:inline-block;${options.badgeStyle}font-size:10px;font-weight:700;letter-spacing:0.06em;padding:3px 9px;border-radius:999px;">${options.badgeText}</span>
                   </td>
                 </tr>
               </table>
@@ -325,10 +350,10 @@ export async function sendSaleAlertEmail(params: {
           <tr>
             <td style="padding:24px;">
               <h1 style="margin:0 0 8px;font-size:21px;font-weight:700;color:#ffffff;letter-spacing:-0.01em;line-height:1.3;">
-                ${headline}
+                ${options.headline}
               </h1>
               <p style="margin:0 0 18px;font-size:14px;color:#a1a1aa;line-height:1.6;">
-                Your watched vehicle was just spotted on World of Tanks EU.
+                ${options.intro}
               </p>
               <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="background:#1e2028;border:1px solid #2e323d;border-radius:10px;margin:0 0 18px;">
                 <tr>
@@ -349,8 +374,8 @@ export async function sendSaleAlertEmail(params: {
                           <div style="font-size:12px;color:#9ca3af;margin-top:2px;">${metaLine}</div>
                           ${
                             params.priceLabel
-                              ? `<div style="font-size:14px;font-weight:700;color:#34d399;margin-top:6px;">${escapeHtml(params.priceLabel)} <span style="font-size:11px;font-weight:500;color:#9ca3af;">&middot; ${escapeHtml(channelLabel)}</span></div>`
-                              : `<div style="font-size:12px;font-weight:600;color:#34d399;margin-top:6px;">${escapeHtml(channelLabel)}</div>`
+                              ? `<div style="font-size:14px;font-weight:700;color:${options.priceAccentColor};margin-top:6px;">${escapeHtml(params.priceLabel)} <span style="font-size:11px;font-weight:500;color:#9ca3af;">&middot; ${escapeHtml(channelLabel)}</span></div>`
+                              : `<div style="font-size:12px;font-weight:600;color:${options.priceAccentColor};margin-top:6px;">${escapeHtml(channelLabel)}</div>`
                           }
                         </td>
                       </tr>
@@ -359,6 +384,7 @@ export async function sendSaleAlertEmail(params: {
                 </tr>
               </table>
               <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="margin:0 0 22px;border-top:1px solid #242730;font-size:13px;">
+                ${options.extraRowsHtml ?? ""}
                 <tr>
                   <td style="padding:8px 0;border-bottom:1px solid #20232b;color:#8b8f9c;">Channel</td>
                   <td align="right" style="padding:8px 0;border-bottom:1px solid #20232b;font-weight:600;color:#f4f4f5;">${escapeHtml(channelLabel)}</td>
@@ -375,7 +401,7 @@ export async function sendSaleAlertEmail(params: {
               <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
                 <tr>
                   <td>
-                    <a href="${offerLink}" style="display:inline-block;padding:12px 24px;background:#10b981;color:#052e16;text-decoration:none;font-size:14px;font-weight:700;border-radius:8px;">
+                    <a href="${offerLink}" style="display:inline-block;padding:12px 24px;${options.ctaStyle}text-decoration:none;font-size:14px;font-weight:700;border-radius:8px;">
                       View Official Offer &rarr;
                     </a>
                   </td>
@@ -394,7 +420,80 @@ export async function sendSaleAlertEmail(params: {
         </table>
       </div>
     `,
-  });
+  };
+}
+
+export async function sendSaleAlertEmail(
+  params: SaleAlertEmailParams
+): Promise<void> {
+  const tierLabel = TIER_ROMAN[params.tankTier] ?? String(params.tankTier);
+  const isLootBoxes = params.channel === "loot_boxes";
+
+  const subject = isLootBoxes
+    ? `In Loot Boxes now: Tier ${tierLabel} ${params.tankName} (WoT EU) — WoTAlerts`
+    : `On sale now: Tier ${tierLabel} ${params.tankName} (WoT EU) — WoTAlerts`;
+
+  const badgeStyle = isLootBoxes
+    ? "background:#2b1630;color:#e879f9;border:1px solid #6b21a8;"
+    : "background:#132c24;color:#34d399;border:1px solid #1d5c45;";
+  const badgeText = isLootBoxes ? "&#9679; IN LOOT BOXES" : "&#9679; ON SALE NOW";
+  const headline = isLootBoxes
+    ? `${escapeHtml(params.tankName)} is in Loot Boxes`
+    : `${escapeHtml(params.tankName)} is back in the shop`;
+
+  await sendEmail(
+    buildSaleEmailLayout({
+      params,
+      subject,
+      badgeStyle,
+      badgeText,
+      headline,
+      intro: "Your watched vehicle was just spotted on World of Tanks EU.",
+      priceAccentColor: "#34d399",
+      ctaStyle: "background:#10b981;color:#052e16;",
+      textIntro: `Tier ${tierLabel} ${params.tankName} is available on World of Tanks EU.`,
+    })
+  );
+}
+
+export async function sendSaleEndingSoonEmail(
+  params: SaleEndingSoonEmailParams
+): Promise<void> {
+  const tierLabel = TIER_ROMAN[params.tankTier] ?? String(params.tankTier);
+  const isLootBoxes = params.channel === "loot_boxes";
+  const remaining = formatEndingSoonRemaining(params.endsAt, params.now);
+
+  const subject = isLootBoxes
+    ? `Loot Boxes ending soon: Tier ${tierLabel} ${params.tankName} (${remaining.short} left, WoT EU) — WoTAlerts`
+    : `Ending soon: Tier ${tierLabel} ${params.tankName} (${remaining.short} left, WoT EU) — WoTAlerts`;
+
+  const badgeStyle = "background:#2f2110;color:#fbbf24;border:1px solid #92400e;";
+  const badgeText = "&#9679; ENDING SOON";
+  const headline = isLootBoxes
+    ? `Last chance: ${escapeHtml(params.tankName)} Loot Boxes end soon`
+    : `Last chance: ${escapeHtml(params.tankName)} leaves the shop soon`;
+
+  const extraRowsHtml = `
+                <tr>
+                  <td style="padding:8px 0;border-bottom:1px solid #20232b;color:#8b8f9c;">Time Left</td>
+                  <td align="right" style="padding:8px 0;border-bottom:1px solid #20232b;font-weight:700;color:#fbbf24;">${escapeHtml(remaining.long)}</td>
+                </tr>`;
+
+  await sendEmail(
+    buildSaleEmailLayout({
+      params,
+      subject,
+      badgeStyle,
+      badgeText,
+      headline,
+      intro: `Heads up — your watched vehicle&apos;s World of Tanks EU offer ends in <strong style="color:#ffffff;">${escapeHtml(remaining.long)}</strong>.`,
+      priceAccentColor: "#fbbf24",
+      ctaStyle: "background:#f59e0b;color:#1c1917;",
+      extraRowsHtml,
+      textIntro: `Reminder: Tier ${tierLabel} ${params.tankName} leaves World of Tanks EU in ${remaining.long}.`,
+      textExtraLines: [`Time left: ${remaining.long}`],
+    })
+  );
 }
 
 export async function sendManageAlertsEmail(params: {

@@ -6,7 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BlobNotFoundError } from "@vercel/blob";
 import { GET } from "@/app/api/tank-images/[filename]/route";
 import { POST as syncOffers } from "@/app/api/cron/sync-tank-images/route";
-import { sendSaleAlertEmail, sendVerificationEmail } from "@/lib/email";
+import {
+  sendSaleAlertEmail,
+  sendSaleEndingSoonEmail,
+  sendVerificationEmail,
+} from "@/lib/email";
 import { getHostedTankImageUrl, mirrorPublicTankImages, syncTankImages, withWebsiteTankImages } from "@/lib/tank-images";
 import { getTankBySlug, getTankDetail, getTanksWithSales } from "@/lib/queries";
 import { GET as getManagedAlerts } from "@/app/api/alerts/me/route";
@@ -457,7 +461,8 @@ it("links verification and sale email images to the stable WoTAlerts URL", async
   };
   await sendVerificationEmail({ ...params, verifyToken: "fixture-token" });
   await sendSaleAlertEmail({ ...params, channel: "premium_shop", priceLabel: null, startsAt: new Date(0), endsAt: null, sourceUrl: null });
-  expect(mocks.sendMail).toHaveBeenCalledTimes(2);
+  await sendSaleEndingSoonEmail({ ...params, channel: "premium_shop", priceLabel: null, startsAt: new Date(0), endsAt: new Date(48 * 60 * 60 * 1000), sourceUrl: null, now: new Date(25 * 60 * 60 * 1000) });
+  expect(mocks.sendMail).toHaveBeenCalledTimes(3);
   for (const [message] of mocks.sendMail.mock.calls) {
     const images = [...message.html.matchAll(/<img src="([^"]+)"/g)].map((match) => match[1]);
     expect(images).toEqual([`${baseUrl}/favicon-96x96.png`, hosted]);

@@ -126,6 +126,8 @@ export async function POST(request: Request) {
 
   const safeSourceUrl = sanitizeHttpUrl(data.sourceUrl);
 
+  const suppressedAt = data.notifySubscribers ? null : new Date();
+
   const [created] = await db
     .insert(sales)
     .values({
@@ -137,7 +139,8 @@ export async function POST(request: Request) {
       startsAt,
       endsAt,
       sourceType: "manual_admin",
-      notifiedAt: data.notifySubscribers ? null : new Date(),
+      notifiedAt: suppressedAt,
+      endingNotifiedAt: suppressedAt,
       sourceTitle: data.sourceTitle || `Manual offer (${tank.name})`,
       sourceUrl: safeSourceUrl,
       notes: data.notes || null,

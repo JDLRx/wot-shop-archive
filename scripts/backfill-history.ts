@@ -235,6 +235,7 @@ async function main() {
                 notes: offer.notes ?? null,
                 // Mark as notified so historical backfill NEVER triggers emails
                 notifiedAt: now,
+                endingNotifiedAt: now,
               })
               .onConflictDoNothing({
                 target: [sales.tankId, sales.sourceUrl],

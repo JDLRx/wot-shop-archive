@@ -57,12 +57,17 @@ export const sales = pgTable(
     sourceUrl: text("source_url"),
     notes: text("notes"),
     notifiedAt: timestamp("notified_at", { withTimezone: true }),
+    endingNotifiedAt: timestamp("ending_notified_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (table) => [
     index("sales_tank_starts_idx").on(table.tankId, table.startsAt),
+    index("sales_ending_notified_ends_idx").on(
+      table.endingNotifiedAt,
+      table.endsAt
+    ),
     uniqueIndex("sales_tank_source_url_uidx").on(table.tankId, table.sourceUrl),
   ]
 );
@@ -105,6 +110,9 @@ export const subscriptions = pgTable(
   ]
 );
 
+export const NOTIFICATION_TYPES = ["sale_started", "ending_soon"] as const;
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
 export const notificationLogs = pgTable(
   "notification_logs",
   {
@@ -115,12 +123,16 @@ export const notificationLogs = pgTable(
     subscriptionId: integer("subscription_id")
       .notNull()
       .references(() => subscriptions.id, { onDelete: "cascade" }),
+    notificationType: text("notification_type")
+      .notNull()
+      .default("sale_started"),
     sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex("notification_logs_sale_sub_uidx").on(
+    uniqueIndex("notification_logs_sale_sub_type_uidx").on(
       table.saleId,
-      table.subscriptionId
+      table.subscriptionId,
+      table.notificationType
     ),
   ]
 );
